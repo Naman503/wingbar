@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.2: 2026-12-10
+
+The Left Wing now works in full-screen apps too, sliding down with the menu bar, and no longer misses icons on the desktop.
+
 ### Added
 - **Left Wing in full-screen apps:** it slides down with the menu bar when you move the pointer to the top, and leaves with it.
 - `~/Library/Logs/Wingbar/wing.log`: one line whenever the Left Wing changes, saying what's hidden, shown, in the overflow or left out, and why.
