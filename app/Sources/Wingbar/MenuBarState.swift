@@ -4,6 +4,10 @@ import ApplicationServices
 /// Facts about the system menu bar that decide where the Left Wing can go.
 @MainActor
 enum MenuBarState {
+    /// Last good menu width per app, for when a read times out (a busy app),
+    /// so the Left Wing doesn't vanish for a second.
+    private static var lastMenusMaxX = [pid_t: CGFloat]()
+
     /// Right edge of the frontmost app's menus (File, Edit, …), or nil if unknown.
     static func appMenusMaxX() -> CGFloat? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
@@ -11,7 +15,17 @@ enum MenuBarState {
         // (it would be answering itself), so measure them from their titles.
         if app.processIdentifier == getpid() { return ownMenusMaxX() }
         guard AXIsProcessTrusted() else { return nil }
-        let element = AXUIElementCreateApplication(app.processIdentifier)
+        if let width = readMenusMaxX(app.processIdentifier) {
+            lastMenusMaxX[app.processIdentifier] = width
+            return width
+        }
+        return lastMenusMaxX[app.processIdentifier]
+    }
+
+    private static func readMenusMaxX(_ pid: pid_t) -> CGFloat? {
+        let app = NSRunningApplication(processIdentifier: pid)
+        guard app != nil else { return nil }
+        let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.2)
         var bar: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &bar) == .success,
@@ -33,19 +47,30 @@ enum MenuBarState {
         return 46 + widths.reduce(0, +)
     }
 
-    /// False while the menu bar is hidden: a full-screen app is in front, or
-    /// the user has the menu bar set to hide automatically.
-    static func isMenuBarVisible() -> Bool {
-        if UserDefaults.standard.bool(forKey: "_HIHideMenuBar") || isFrontWindowFullScreen() { return false }
-        // The window server keeps reporting the menu bar's own window even in a
-        // full-screen app, but status icons are only drawn while the bar shows.
+    /// True when the menu bar hides itself until the pointer reaches the top:
+    /// a full-screen app is in front, or "Automatically hide and show the menu bar" is on.
+    static func isAutoHiding() -> Bool {
+        UserDefaults.standard.bool(forKey: "_HIHideMenuBar") || isFrontWindowFullScreen()
+    }
+
+    /// Whether any status icon is drawn this instant, i.e. the bar is showing.
+    static func statusIconsDrawn() -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
+        let own = getpid()
         return list.contains { w in
-            guard (w[kCGWindowLayer as String] as? Int) == statusLevel,
+            // Wingbar's own Left Wing panel sits at this level too; it doesn't count.
+            guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
+                  (w[kCGWindowLayer as String] as? Int) == statusLevel,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
             return b["Y"] == 0 && (b["Height"] ?? 0) < 60 && (b["Height"] ?? 0) >= 20
         }
+    }
+
+    /// Whether the menu bar is showing. On a normal desktop it always is; when it
+    /// hides itself, only while it has slid down (status icons are drawn then).
+    static func isMenuBarVisible() -> Bool {
+        isAutoHiding() ? statusIconsDrawn() : true
     }
 
     /// The window server keeps reporting the menu bar window in full-screen

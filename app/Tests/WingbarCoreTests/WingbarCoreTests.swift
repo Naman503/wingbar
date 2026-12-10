@@ -109,6 +109,41 @@ final class ItemMatcherTests: XCTestCase {
         XCTAssertEqual(items.map(\.windowID), [1, 2])
     }
 
+    /// From a real scan: Earshot's and Wispr Flow's windows lagged one slot behind,
+    /// and "first window containing the centre" paired them crosswise.
+    func testRealLaggedScanPairsByOrder() {
+        let windows = [
+            StatusWindow(windowID: 38953, frame: CGRect(x: 1073, y: 0, width: 52, height: 39), isOnScreen: true),
+            StatusWindow(windowID: 34314, frame: CGRect(x: 1125, y: 0, width: 25, height: 39), isOnScreen: true),
+            StatusWindow(windowID: 72, frame: CGRect(x: 1150, y: 0, width: 31, height: 39), isOnScreen: true),
+        ]
+        let extras = [extra(1072, 44, "Earshot"), extra(1124, 21, "Wispr"), extra(1153, 24, "Tailscale")]
+        let items = ItemMatcher.match(windows: windows, extras: extras, notch: notch)
+        XCTAssertEqual(items.map(\.appName), ["Earshot", "Wispr", "Tailscale"])
+        XCTAssertEqual(items.map(\.windowID), [38953, 34314, 72])
+    }
+
+    func testOverlapPairingRejectsWrongWidths() {
+        // Counts differ (one app's AX read failed), so pairing falls back to overlap,
+        // and a narrow window can't take a wide icon.
+        let windows = [
+            StatusWindow(windowID: 1, frame: CGRect(x: 1100, y: 0, width: 25, height: 39), isOnScreen: true),
+            StatusWindow(windowID: 2, frame: CGRect(x: 1125, y: 0, width: 100, height: 39), isOnScreen: true),
+            StatusWindow(windowID: 3, frame: CGRect(x: 1225, y: 0, width: 30, height: 39), isOnScreen: true),
+        ]
+        let extras = [extra(1110, 90, "Wide"), extra(1228, 24, "Small")]
+        let items = ItemMatcher.match(windows: windows, extras: extras, notch: notch)
+        XCTAssertEqual(items.first { $0.appName == "Wide" }?.windowID, 2)
+        XCTAssertEqual(items.first { $0.appName == "Small" }?.windowID, 3)
+    }
+
+    func testIconLeftOfNotchIsNeverVisible() {
+        // Its window claims to be on screen; macOS never draws status icons there.
+        let windows = [StatusWindow(windowID: 1, frame: CGRect(x: 700, y: 0, width: 30, height: 39), isOnScreen: true)]
+        let items = ItemMatcher.match(windows: windows, extras: [extra(703, 24, "Lost")], notch: notch)
+        XCTAssertEqual(items.first?.placement, .offScreen)
+    }
+
     func testAppleItemsUseTheirTitle() {
         let siri = StatusExtra(frame: CGRect(x: 1573, y: 7, width: 17, height: 24), pid: 663, appName: "SystemUIServer", bundleID: "com.apple.systemuiserver", title: "Siri", identifier: nil)
         let items = ItemMatcher.match(windows: [], extras: [siri, extra(1400, 20, "PiP")], notch: notch)

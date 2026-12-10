@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+- **Left Wing in full-screen apps:** it slides down with the menu bar when you move the pointer to the top, and leaves with it.
+- `~/Library/Logs/Wingbar/wing.log`: one line whenever the Left Wing changes, saying what's hidden, shown, in the overflow or left out, and why.
+
+### Fixed
+- **Missing Left Wing icons on the desktop.** Icons are paired with their windows by left-to-right order when every width checks out (frames lag right after the bar changes; order doesn't), otherwise by best overlap among windows of a fitting width. Icons left of the notch always count as hidden. Wingbar's own windows are found by frame.
+- Busy apps no longer drop out for 30 s: only an app that truly has no icons is checked less often; on a timeout its last icons are kept, and launching or quitting apps are picked up within seconds.
+- Saved icon pictures: the blank check read the blue channel instead of transparency (so dark icons on a light menu bar were never saved), pictures are re-taken when they no longer fit their icon, and capture requests queue instead of being dropped.
+- The Left Wing no longer blinks out when the front app's menus are slow to read (last good width is reused); all accessibility calls time out after 0.5 s instead of ~6 s.
+- Older scans finishing late no longer overwrite newer results.
+- The "is the menu bar showing" check no longer counts Wingbar's own panel, and no longer treats the desktop as hidden when macOS reports icons as not drawn.
+- Less work per redraw: monochrome app icons are built once per app, and "no saved picture" is remembered.
+
 ## 0.2.1: 2026-10-31
 
 Arranging now works the way you'd expect: drag icons into the order you want, press **Apply**, and Wingbar moves the real icons in one pass, around any app that refuses to be moved. Scanning is also about 20× faster.

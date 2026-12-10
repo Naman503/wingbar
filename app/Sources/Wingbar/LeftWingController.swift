@@ -25,6 +25,17 @@ final class LeftWingController {
     private var overflowKinds: [WingEntry.Kind] = []
     private var appMenusMaxX: CGFloat?
     private var menuBarVisible = true
+    /// The menu bar hides itself (full-screen app, or auto-hide is on).
+    private var autoHiding = false
+    /// Watches for the pointer reaching the top while the bar hides itself.
+    private var topMonitor: Any?
+    /// Checks 10× a second whether the bar slid down, while the pointer is up there.
+    private var revealTimer: Timer?
+    private var lastWingLog = ""
+    private var monochromeIcons = [pid_t: NSImage]()
+    /// Increases with every scan started; older scans finishing late are ignored.
+    private var scanGeneration = 0
+    private var appliedGeneration = 0
 
     private var tickTimer: Timer?
     private var scanTimer: Timer?
@@ -53,6 +64,17 @@ final class LeftWingController {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick(); self?.rescan() }
+        }
+        // A launching app makes its icon a moment later; a quitting one takes it away.
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+                MainActor.assumeIsolated {
+                    if let pid { MenuBarScanner.forget(pid) }
+                    self?.rescan(after: .seconds(1.5))
+                    self?.rescan(after: .seconds(5))
+                }
+            }
         }
         center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -140,7 +162,12 @@ final class LeftWingController {
 
     private func tick() {
         let maxX = MenuBarState.appMenusMaxX()
-        let visible = MenuBarState.isMenuBarVisible()
+        let hiding = MenuBarState.isAutoHiding()
+        if hiding != autoHiding {
+            autoHiding = hiding
+            updateRevealWatch()
+        }
+        let visible = hiding ? MenuBarState.statusIconsDrawn() : true
         if let anchor = sections.icon.button?.effectiveAppearance {
             wingPanel.appearance = anchor
             // Pictures carry the bar's look; when it flips light/dark, use (or take) the other set.
@@ -152,14 +179,77 @@ final class LeftWingController {
         }
         guard maxX != appMenusMaxX || visible != menuBarVisible else { return }
         appMenusMaxX = maxX
+        setMenuBarVisible(visible)
+    }
+
+    private func setMenuBarVisible(_ visible: Bool) {
+        let appeared = visible && !menuBarVisible
         menuBarVisible = visible
         rebuild()
+        // Placements read while the bar was hidden say "not drawn" for every icon;
+        // read them again now that it shows.
+        if appeared && autoHiding { rescan() }
+    }
+
+    // MARK: - Full screen / auto-hiding menu bar
+
+    /// While the bar hides itself, watch the pointer; near the top, check quickly
+    /// whether the bar slid down so the Left Wing can appear (and leave) with it.
+    private func updateRevealWatch() {
+        if let topMonitor { NSEvent.removeMonitor(topMonitor) }
+        topMonitor = nil
+        guard autoHiding else {
+            stopRevealTimer()
+            if !menuBarVisible { setMenuBarVisible(true) }
+            return
+        }
+        topMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerMovedWhileHiding() }
+        }
+    }
+
+    private func pointerMovedWhileHiding() {
+        guard let screen = NSScreen.screens.first else { return }
+        let nearTop = NSEvent.mouseLocation.y >= screen.frame.maxY - 60
+        if (nearTop || menuBarVisible), revealTimer == nil {
+            revealTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.checkReveal() }
+            }
+        }
+    }
+
+    private func checkReveal() {
+        guard autoHiding, let screen = NSScreen.screens.first else { return stopRevealTimer() }
+        let drawn = MenuBarState.statusIconsDrawn()
+        if drawn != menuBarVisible { setMenuBarVisible(drawn) }
+        // Done once the bar is gone and the pointer has left the top.
+        if !drawn && NSEvent.mouseLocation.y < screen.frame.maxY - 60 { stopRevealTimer() }
+    }
+
+    private func stopRevealTimer() {
+        revealTimer?.invalidate()
+        revealTimer = nil
+    }
+
+    private func rescan(after delay: Duration) {
+        Task {
+            try? await Task.sleep(for: delay)
+            rescan()
+        }
     }
 
     private func rescan() {
         let own = sections.ownWindowIDs
+        scanGeneration += 1
+        let generation = scanGeneration
         Task {
             let result = await MenuBarScanner.scanInBackground(excluding: own)
+            // A newer scan already landed; this one is stale.
+            guard generation > appliedGeneration else { return }
+            // With the bar hidden (full screen), every icon reads as "not drawn";
+            // keep the last scan taken while it showed.
+            if autoHiding && !MenuBarState.statusIconsDrawn() { return }
+            appliedGeneration = generation
             scan = result
             let prefs = self.prefs
             hiddenItems = result.items.filter { $0.placement != .visible && prefs.rule(for: $0.id) != .never }
@@ -196,7 +286,14 @@ final class LeftWingController {
         // No capture (no Screen Recording, or a parked item without a window): app icon.
         guard let appIcon = NSRunningApplication(processIdentifier: item.pid)?.icon else { return nil }
         let side: CGFloat = prefs.fallbackIconStyle == .monochrome ? 16 : 17
-        if prefs.fallbackIconStyle == .monochrome, let mono = Self.monochrome(appIcon, side: side) { return mono }
+        if prefs.fallbackIconStyle == .monochrome {
+            // Building it walks every pixel; do that once per app.
+            if let cached = monochromeIcons[item.pid] { return cached }
+            if let mono = Self.monochrome(appIcon, side: side) {
+                monochromeIcons[item.pid] = mono
+                return mono
+            }
+        }
         let icon = appIcon.copy() as! NSImage
         icon.size = NSSize(width: side, height: side)
         return icon
@@ -295,6 +392,9 @@ final class LeftWingController {
               prefs.leftWingEnabled, menuBarVisible, let menusMaxX = appMenusMaxX else {
             wingPanel.orderOut(nil)
             overflowKinds = entries.map(\.kind)
+            let why = !prefs.leftWingEnabled ? "turned off" : !menuBarVisible ? "menu bar hidden"
+                : appMenusMaxX == nil ? "can't read the front app's menus" : "no notched screen"
+            logWing("hidden (\(why)); \(describe(entries.map(\.kind)))")
             return
         }
         let spacing = CGFloat(prefs.spacing)
@@ -302,6 +402,12 @@ final class LeftWingController {
         let layout = WingLayout.layout(entries: entries, region: region, spacing: spacing,
                                        overflowButtonWidth: 18 * scaleFactor, alignment: prefs.alignment)
         overflowKinds = layout.overflow
+        let shownKinds = layout.slots.compactMap { slot -> WingEntry.Kind? in
+            if case let .entry(kind) = slot.kind { return kind } else { return nil }
+        }
+        logWing("menus end \(Int(menusMaxX)), room \(region.map { "\(Int($0.lowerBound))–\(Int($0.upperBound))" } ?? "none"); "
+            + "shown: \(describe(shownKinds)); overflow: \(describe(layout.overflow)); "
+            + "left out: \(describeLeftOut())")
         guard let first = layout.slots.first, let last = layout.slots.last else {
             wingPanel.orderOut(nil)
             return
@@ -357,6 +463,27 @@ final class LeftWingController {
         wingPanel.appearance = sections.icon.button?.effectiveAppearance
         wingPanel.setFrame(frame, display: true)
         if wingPanel.screen != screen || !wingPanel.isVisible { wingPanel.orderFrontRegardless() }
+    }
+
+    /// One wing.log line per change in what the Left Wing shows, and why.
+    private func logWing(_ line: String) {
+        guard line != lastWingLog else { return }
+        lastWingLog = line
+        Diag.log("wing.log", line)
+    }
+
+    private func describe(_ kinds: [WingEntry.Kind]) -> String {
+        let names = flattened(kinds).map { item in
+            let picture = images.image(for: item) != nil ? "" : " [no picture]"
+            return "\(item.displayName) (\(item.placement.rawValue))\(picture)"
+        }
+        return names.isEmpty ? "none" : names.joined(separator: ", ")
+    }
+
+    /// Hidden icons that aren't in the Left Wing at all, and why.
+    private func describeLeftOut() -> String {
+        let ruledOut = scan.items.filter { $0.placement != .visible && prefs.rule(for: $0.id) == .never }
+        return ruledOut.isEmpty ? "none" : ruledOut.map { "\($0.displayName) (Don't show)" }.joined(separator: ", ")
     }
 
     private func refreshImagesInPlace() {

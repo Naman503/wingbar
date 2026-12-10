@@ -10,7 +10,11 @@ import WingbarCore
 @MainActor
 final class ItemImageCache {
     private var images: [String: NSImage] = [:]
+    /// Keys known to have no picture on disk, so redraws don't re-read the disk.
+    private var missing = Set<String>()
     private var capturing = false
+    /// Items asked for while a capture was running; captured right after it.
+    private var queued: [MenuBarItem] = []
     /// When capture last failed for lack of permission; retried after a minute.
     private var deniedAt: Date?
     private let directory: URL = {
@@ -26,8 +30,12 @@ final class ItemImageCache {
     func image(for item: MenuBarItem) -> NSImage? {
         let key = cacheKey(item.id)
         if let image = images[key] { return image }
+        guard !missing.contains(key) else { return nil }
         guard let data = try? Data(contentsOf: file(for: key)),
-              let rep = NSBitmapImageRep(data: data) else { return nil }
+              let rep = NSBitmapImageRep(data: data) else {
+            missing.insert(key)
+            return nil
+        }
         let image = NSImage(size: NSSize(width: CGFloat(rep.pixelsWide) / 2, height: CGFloat(rep.pixelsHigh) / 2))
         image.addRepresentation(rep)
         images[key] = image
@@ -42,23 +50,38 @@ final class ItemImageCache {
         let targets = items.filter { item in
             guard item.windowID != nil else { return false }
             if force || prefs.iconPictures == .live || prefs.liveItems.contains(item.id) { return true }
-            return image(for: item) == nil // capture once
+            // Capture once, and again if the saved picture no longer fits the icon
+            // (its width changed, or an app's untitled icons swapped places).
+            guard let saved = image(for: item) else { return true }
+            return abs(saved.size.width - Self.contentWidth(windowWidth: .greatestFiniteMagnitude, iconWidth: item.frame.width)) > 1.5
         }
         return await capture(targets)
     }
 
     func clearDisk() {
         images.removeAll()
+        missing.removeAll()
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     private func capture(_ targets: [MenuBarItem]) async -> Bool {
-        guard !capturing, !targets.isEmpty else { return false }
+        guard !targets.isEmpty else { return false }
+        guard !capturing else {
+            queued.append(contentsOf: targets)
+            return false
+        }
         // Preflight can report false on macOS 26 even when capture works, so just try.
         if let deniedAt, Date().timeIntervalSince(deniedAt) < 60, !Permissions.shared.screenRecording { return false }
         capturing = true
-        defer { capturing = false }
+        defer {
+            capturing = false
+            if !queued.isEmpty {
+                let next = queued
+                queued = []
+                Task { await self.capture(next) }
+            }
+        }
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else {
             deniedAt = Date()
             return false
@@ -77,6 +100,7 @@ final class ItemImageCache {
             guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config),
                   let cropped = Self.crop(cg, windowWidth: window.frame.width, iconWidth: item.frame.width, scale: scale),
                   !Self.isBlank(cropped) else { continue }
+            missing.remove(cacheKey(item.id))
             let image = NSImage(cgImage: cropped, size: NSSize(width: CGFloat(cropped.width) / scale, height: CGFloat(cropped.height) / scale))
             let key = cacheKey(item.id)
             if images[key]?.size != image.size { resized = true }
@@ -95,23 +119,34 @@ final class ItemImageCache {
         return directory.appendingPathComponent(String(safe) + ".png")
     }
 
+    /// The icon plus 2 pt a side, capped by the window.
+    static func contentWidth(windowWidth: CGFloat, iconWidth: CGFloat) -> CGFloat {
+        min(windowWidth, max(iconWidth + 4, 8))
+    }
+
     /// The window includes the item's own padding; keep just the icon (plus 2 pt a
     /// side) so Wingbar's spacing setting decides the gaps.
     private static func crop(_ image: CGImage, windowWidth: CGFloat, iconWidth: CGFloat, scale: CGFloat) -> CGImage? {
-        let contentWidth = min(windowWidth, max(iconWidth + 4, 8))
-        let x = ((windowWidth - contentWidth) / 2 * scale).rounded()
-        return image.cropping(to: CGRect(x: x, y: 0, width: (contentWidth * scale).rounded(), height: CGFloat(image.height)))
+        let width = contentWidth(windowWidth: windowWidth, iconWidth: iconWidth)
+        let x = ((windowWidth - width) / 2 * scale).rounded()
+        return image.cropping(to: CGRect(x: x, y: 0, width: (width * scale).rounded(), height: CGFloat(image.height)))
     }
 
     /// A capture taken mid-transition can come back empty; never cache that.
+    /// The crop is redrawn into a buffer of known layout (RGBA, alpha last) so
+    /// the check reads transparency, whatever byte order the capture used.
     private static func isBlank(_ image: CGImage) -> Bool {
-        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return true }
-        let length = CFDataGetLength(data)
-        let alphaOffset = image.alphaInfo == .premultipliedFirst || image.alphaInfo == .first || image.alphaInfo == .noneSkipFirst ? 0 : 3
-        var i = alphaOffset
-        while i < length {
-            if bytes[i] > 24 { return false }
-            i += 4 * 7
+        let width = image.width, height = image.height
+        guard width > 0, height > 0,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = ctx.data else { return true }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        var opaque = 0
+        for p in stride(from: 3, to: width * height * 4, by: 4) where bytes[p] > 40 {
+            opaque += 1
+            if opaque > 6 { return false }
         }
         return true
     }

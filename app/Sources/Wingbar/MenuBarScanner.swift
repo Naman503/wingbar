@@ -25,9 +25,10 @@ enum MenuBarScanner {
         return NotchGeometry(screenFrame: screen.frame, leftArea: screen.auxiliaryTopLeftArea, rightArea: screen.auxiliaryTopRightArea)
     }
 
-    /// - Parameter excluding: window IDs of Wingbar's own status items.
-    static func scan(excluding ownWindows: Set<UInt32>) -> ScanResult {
-        let notch = currentNotch()
+    /// - Parameters:
+    ///   - ownWindows: window IDs of Wingbar's own status items.
+    ///   - notch: read on the main thread (NSScreen isn't safe elsewhere).
+    static func scan(excluding ownWindows: Set<UInt32>, notch: NotchGeometry?) -> ScanResult {
         let windows = statusWindows().filter { !ownWindows.contains($0.windowID) }
         let (extras, elements) = statusExtras()
         let own = getpid()
@@ -37,7 +38,8 @@ enum MenuBarScanner {
 
     /// Async wrapper so a slow app's accessibility replies never block the UI.
     static func scanInBackground(excluding ownWindows: Set<UInt32>) async -> ScanResult {
-        await Task.detached(priority: .userInitiated) { scan(excluding: ownWindows) }.value
+        let notch = await MainActor.run { currentNotch() }
+        return await Task.detached(priority: .userInitiated) { scan(excluding: ownWindows, notch: notch) }.value
     }
 
     static func debugDescription(excluding ownWindows: Set<UInt32>) -> String {
@@ -52,7 +54,7 @@ enum MenuBarScanner {
         out += "  (cold read \(Int(cold * 1000)) ms, warm \(Int(Date().timeIntervalSince(warmStart) * 1000)) ms, \(NSWorkspace.shared.runningApplications.count) apps)\n"
         for e in extras { out += "  \(e.frame) \(e.appName) pid=\(e.pid) [\(e.title)] \(e.identifier ?? "")\n" }
         out += "\nitems:\n"
-        for i in scan(excluding: ownWindows).items { out += "  \(i.windowID.map(String.init) ?? "-") \(i.frame.minX) \(i.placement) \(i.displayName)\n" }
+        for i in scan(excluding: ownWindows, notch: currentNotch()).items { out += "  \(i.windowID.map(String.init) ?? "-") \(i.frame.minX) \(i.placement) \(i.displayName)\n" }
         return out
     }
 
@@ -78,8 +80,26 @@ enum MenuBarScanner {
     /// Apps found to have no menu bar icons, and when; they're asked again
     /// only after `quietRecheck`, since most of ~100 running apps never have one.
     nonisolated(unsafe) private static var quietApps = [pid_t: Date]()
-    private static let quietLock = NSLock()
+    /// Each app's icons from its last good read, reused when a read times out
+    /// (busy apps, Electron ones especially) so their icons don't vanish.
+    nonisolated(unsafe) private static var lastExtras = [pid_t: [(StatusExtra, AXUIElement)]]()
+    private static let cacheLock = NSLock()
     private static let quietRecheck: TimeInterval = 30
+    /// A just-launched app may not have made its icon yet; don't call it quiet.
+    private static let launchGrace: TimeInterval = 20
+
+    /// One timeout for every accessibility call Wingbar makes (the system
+    /// default is ~6 s, long enough to stall the menu bar logic).
+    static func setUpAccessibilityTimeout() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
+    }
+
+    /// Forget an app's cached state (it launched, or quit and its pid may be reused).
+    static func forget(_ pid: pid_t) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        quietApps[pid] = nil
+        lastExtras[pid] = nil
+    }
 
     private static func statusExtras() -> ([StatusExtra], [AXUIElement]) {
         guard AXIsProcessTrusted() else { return ([], []) }
@@ -88,7 +108,7 @@ enum MenuBarScanner {
         // and the counts must agree for order-based matching.
         let apps = NSWorkspace.shared.runningApplications.filter { app in
             guard app.processIdentifier != getpid() else { return false }
-            quietLock.lock(); defer { quietLock.unlock() }
+            cacheLock.lock(); defer { cacheLock.unlock() }
             guard let checked = quietApps[app.processIdentifier] else { return true }
             return now.timeIntervalSince(checked) > quietRecheck
         }
@@ -98,14 +118,30 @@ enum MenuBarScanner {
         let resultsLock = NSLock()
         DispatchQueue.concurrentPerform(iterations: apps.count) { i in
             let app = apps[i]
-            let appElement = AXUIElementCreateApplication(app.processIdentifier)
+            let pid = app.processIdentifier
+            let appElement = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(appElement, 0.25)
-            guard let bar: AXUIElement = value(appElement, "AXExtrasMenuBar"),
-                  let children: [AXUIElement] = value(bar, kAXChildrenAttribute), !children.isEmpty else {
-                quietLock.lock(); quietApps[app.processIdentifier] = now; quietLock.unlock()
+            var barRef: CFTypeRef?
+            let barError = AXUIElementCopyAttributeValue(appElement, "AXExtrasMenuBar" as CFString, &barRef)
+            let children: [AXUIElement]? = barError == .success
+                ? (barRef as! AXUIElement?).flatMap { value($0, kAXChildrenAttribute) } : nil
+
+            guard let children, !children.isEmpty else {
+                cacheLock.lock(); defer { cacheLock.unlock() }
+                let settled = now.timeIntervalSince(app.launchDate ?? .distantPast) > launchGrace
+                switch barError {
+                case .attributeUnsupported, .noValue, .success:
+                    // Really no icons (yet). Quiet, unless it only just launched.
+                    lastExtras[pid] = nil
+                    if settled { quietApps[pid] = now }
+                default:
+                    // Timed out or busy: keep showing what it had.
+                    if let cached = lastExtras[pid] {
+                        resultsLock.lock(); results[i] = cached; resultsLock.unlock()
+                    }
+                }
                 return
             }
-            quietLock.lock(); quietApps[app.processIdentifier] = nil; quietLock.unlock()
             var found = [(StatusExtra, AXUIElement)]()
             for child in children {
                 guard let frame = frame(of: child) else { continue }
@@ -113,10 +149,19 @@ enum MenuBarScanner {
                     .compactMap { (s: String?) in s?.trimmingCharacters(in: .whitespaces) }
                     .first { !$0.isEmpty } ?? ""
                 found.append((StatusExtra(
-                    frame: frame, pid: app.processIdentifier,
+                    frame: frame, pid: pid,
                     appName: app.localizedName ?? "Unknown", bundleID: app.bundleIdentifier,
                     title: title, identifier: value(child, "AXIdentifier")), child))
             }
+            cacheLock.lock()
+            quietApps[pid] = nil
+            // A partial read (a child's frame timed out) keeps the fuller cached one.
+            if found.count < children.count, let cached = lastExtras[pid], cached.count == children.count {
+                found = cached
+            } else {
+                lastExtras[pid] = found
+            }
+            cacheLock.unlock()
             resultsLock.lock(); results[i] = found; resultsLock.unlock()
         }
         let all = results.flatMap { $0 }

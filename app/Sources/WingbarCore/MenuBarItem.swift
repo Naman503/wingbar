@@ -71,12 +71,11 @@ public struct MenuBarItem: Identifiable, Equatable, Sendable {
 public enum ItemMatcher {
     /// Builds the item list from AX extras, which always have the real position.
     /// Right after the bar changes, the window list can still report old frames,
-    /// so a window is only used for its ID and on-screen flag: it belongs to the
-    /// extra whose icon centre it contains. Every status item has an AX element,
+    /// so a window is only used for its ID and on-screen flag (see pairByOrder and
+    /// pairByOverlap for how one is chosen). Every status item has an AX element,
     /// so leftover windows are stale entries; they're listed (as "Unknown") only
     /// when there are no extras at all, i.e. without Accessibility permission.
     public static func match(windows: [StatusWindow], extras: [StatusExtra], notch: NotchGeometry?) -> [MenuBarItem] {
-        var usedWindows = Set<UInt32>()
         var items = [MenuBarItem]()
         var seen = [String: Int]()
 
@@ -90,27 +89,8 @@ public enum ItemMatcher {
         }
 
         let menuBarHeight: CGFloat = 50
-        // Pass 1: the window that contains the icon's centre.
-        var windowFor = [Int: StatusWindow]()
-        for (i, extra) in extras.enumerated() where extra.frame.width > 0 && extra.frame.midY < menuBarHeight {
-            if let window = windows.first(where: { w in
-                !usedWindows.contains(w.windowID) && w.frame.minX <= extra.frame.midX && extra.frame.midX <= w.frame.maxX
-            }) {
-                usedWindows.insert(window.windowID)
-                windowFor[i] = window
-            }
-        }
-        // Pass 2: right after the bar re-lays out, window frames lag behind, so
-        // some icons find no window (and pass 1 may have paired neighbours).
-        // The left-to-right order doesn't lag, so if every icon on the bar has
-        // a window to pair with, pair them all in order.
         let onBar = extras.indices.filter { extras[$0].frame.width > 0 && extras[$0].frame.midY < menuBarHeight }
-        if onBar.contains(where: { windowFor[$0] == nil }), onBar.count == windows.count {
-            let sortedExtras = onBar.sorted { extras[$0].frame.minX < extras[$1].frame.minX }
-            let sortedWindows = windows.sorted { $0.frame.minX < $1.frame.minX }
-            windowFor = Dictionary(uniqueKeysWithValues: zip(sortedExtras, sortedWindows).map { ($0, $1) })
-            usedWindows = Set(sortedWindows.map(\.windowID))
-        }
+        let windowFor = pairByOrder(onBar, extras, windows) ?? pairByOverlap(onBar, extras, windows)
 
         for (i, extra) in extras.enumerated() where extra.frame.width > 0 {
             let window = windowFor[i]
@@ -123,6 +103,9 @@ public enum ItemMatcher {
                 placement = .offScreen
             } else if notch?.isUnderNotch(extra.frame) == true {
                 placement = .underNotch
+            } else if let span = notch?.notchSpan, extra.frame.maxX <= span.lowerBound {
+                // Status icons are never drawn left of the notch, whatever the window says.
+                placement = .offScreen
             } else if window?.isOnScreen == false {
                 placement = .offScreen
             } else {
@@ -143,5 +126,44 @@ public enum ItemMatcher {
         return items.sorted { a, b in
             (a.placement == .parked ? 1 : 0, a.frame.minX) < (b.placement == .parked ? 1 : 0, b.frame.minX)
         }
+    }
+
+    /// A window fits an icon when it's at least as wide and adds no more than
+    /// the item's own padding (AX gives the icon, the window includes padding).
+    static func widthsAgree(_ window: StatusWindow, _ extra: StatusExtra) -> Bool {
+        let extraPadding = window.frame.width - extra.frame.width
+        return extraPadding >= -2 && extraPadding <= 30
+    }
+
+    /// Right after the bar re-lays out, window frames lag behind but their
+    /// left-to-right order doesn't. When every icon has a window and each pair's
+    /// widths agree, order is the most reliable pairing.
+    static func pairByOrder(_ onBar: [Int], _ extras: [StatusExtra], _ windows: [StatusWindow]) -> [Int: StatusWindow]? {
+        guard !onBar.isEmpty, onBar.count == windows.count else { return nil }
+        let sortedExtras = onBar.sorted { extras[$0].frame.minX < extras[$1].frame.minX }
+        let sortedWindows = windows.sorted { $0.frame.minX < $1.frame.minX }
+        let pairs = zip(sortedExtras, sortedWindows)
+        guard pairs.allSatisfy({ widthsAgree($1, extras[$0]) }) else { return nil }
+        return Dictionary(uniqueKeysWithValues: pairs.map { ($0, $1) })
+    }
+
+    /// Otherwise: each window goes to the icon it overlaps most, among windows of
+    /// a fitting width, best pairs first.
+    static func pairByOverlap(_ onBar: [Int], _ extras: [StatusExtra], _ windows: [StatusWindow]) -> [Int: StatusWindow] {
+        var candidates = [(score: CGFloat, extra: Int, window: Int)]()
+        for i in onBar {
+            for (j, window) in windows.enumerated() where widthsAgree(window, extras[i]) {
+                let overlap = min(window.frame.maxX, extras[i].frame.maxX) - max(window.frame.minX, extras[i].frame.minX)
+                if overlap > 0 { candidates.append((overlap - abs(window.frame.midX - extras[i].frame.midX) * 0.1, i, j)) }
+            }
+        }
+        var result = [Int: StatusWindow]()
+        var usedWindows = Set<Int>()
+        for candidate in candidates.sorted(by: { $0.score > $1.score })
+        where result[candidate.extra] == nil && !usedWindows.contains(candidate.window) {
+            result[candidate.extra] = windows[candidate.window]
+            usedWindows.insert(candidate.window)
+        }
+        return result
     }
 }

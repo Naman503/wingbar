@@ -90,25 +90,8 @@ final class MoveEngine {
 
     // MARK: - Log
 
-    /// ~/Library/Logs/Wingbar/moves.log: every move attempt and its outcome,
-    /// for diagnosing icons that won't move. Kept to the last ~200 KB.
-    static func log(_ line: String) {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Wingbar", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("moves.log")
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        let data = Data("\(stamp) \(line)\n".utf8)
-        if let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int), size > 200_000 {
-            try? FileManager.default.removeItem(at: file)
-        }
-        if let handle = try? FileHandle(forWritingTo: file) {
-            handle.seekToEndOfFile()
-            handle.write(data)
-            try? handle.close()
-        } else {
-            try? data.write(to: file)
-        }
-    }
+    /// ~/Library/Logs/Wingbar/moves.log: every move attempt and its outcome.
+    static func log(_ line: String) { Diag.log("moves.log", line) }
 
     // MARK: - Clicking
 

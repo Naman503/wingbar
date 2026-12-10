@@ -6,9 +6,9 @@ class BarPanel: NSPanel {
     init(level: NSWindow.Level) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         self.level = level
-        // No .fullScreenAuxiliary: nothing of Wingbar's shows over a full-screen app,
-        // where the menu bar (and the space it would sit in) is gone.
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        // .fullScreenAuxiliary lets the Left Wing slide down with the menu bar in a
+        // full-screen app; LeftWingController hides it whenever the bar is hidden.
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false

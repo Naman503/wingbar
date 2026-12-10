@@ -57,12 +57,11 @@ final class SectionController {
         apply()
     }
 
-    /// Window IDs of Wingbar's own items, so scans can skip them.
+    /// Window IDs of Wingbar's own items, so scans can skip them. Found by frame:
+    /// AppKit's windowNumber for a status item isn't its window-list ID.
     var ownWindowIDs: Set<UInt32> {
         Set([icon, hiddenDivider, alwaysHiddenDivider].compactMap { item in
-            // windowNumber can be negative or out of the window list's 32-bit range
-            // for status items; the scanner also drops our items by pid, so skip those.
-            item?.button?.window.flatMap { UInt32(exactly: $0.windowNumber) }
+            item?.button?.window.flatMap { MoveEngine.windowID(matching: $0.frame) }
         })
     }
 
