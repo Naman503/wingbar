@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.3: 2026-12-12
+
+### Fixed
+- **The Left Wing vanished after switching Spaces.** Brought forward while a full-screen Space was active, the panel got attached to that Space and stayed "visible" there while missing everywhere else; Wingbar only re-showed it when it thought it was hidden. Every panel (Left Wing, notch hover, overflow, hints) now re-joins the Space you're on whenever it should show: on each layout, each Space change, and once a second. Re-attaching is logged in wing.log.
+- Icon pictures that come back empty (icons that aren't drawn anywhere) are retried after a minute instead of on every scan.
+
 ## 0.2.2: 2026-12-10
 
 The Left Wing now works in full-screen apps too, sliding down with the menu bar, and no longer misses icons on the desktop.

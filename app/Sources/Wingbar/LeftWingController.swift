@@ -33,6 +33,9 @@ final class LeftWingController {
     private var revealTimer: Timer?
     private var lastWingLog = ""
     private var monochromeIcons = [pid_t: NSImage]()
+    /// What rebuild/setUpNotchPanel decided; the panels must match on every Space.
+    private var wingShouldShow = false
+    private var notchShouldShow = false
     /// Increases with every scan started; older scans finishing late are ignored.
     private var scanGeneration = 0
     private var appliedGeneration = 0
@@ -77,7 +80,17 @@ final class LeftWingController {
             }
         }
         center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.closeOverflow()
+                self.tick()
+                self.keepPanelsOnActiveSpace()
+                // The swipe animation can still be settling; check again after it.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    self.keepPanelsOnActiveSpace()
+                }
+            }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rescan() }
@@ -160,7 +173,16 @@ final class LeftWingController {
         }
     }
 
+    /// The panels that should be showing are on the Space being looked at.
+    private func keepPanelsOnActiveSpace() {
+        if wingShouldShow, wingPanel.showOnActiveSpace() {
+            Diag.log("wing.log", "Left Wing was on another Space; brought back")
+        }
+        if notchShouldShow { notchPanel.showOnActiveSpace() }
+    }
+
     private func tick() {
+        keepPanelsOnActiveSpace()
         let maxX = MenuBarState.appMenusMaxX()
         let hiding = MenuBarState.isAutoHiding()
         if hiding != autoHiding {
@@ -391,6 +413,7 @@ final class LeftWingController {
               let bar = sections.icon.button?.window?.frame,
               prefs.leftWingEnabled, menuBarVisible, let menusMaxX = appMenusMaxX else {
             wingPanel.orderOut(nil)
+            wingShouldShow = false
             overflowKinds = entries.map(\.kind)
             let why = !prefs.leftWingEnabled ? "turned off" : !menuBarVisible ? "menu bar hidden"
                 : appMenusMaxX == nil ? "can't read the front app's menus" : "no notched screen"
@@ -410,6 +433,7 @@ final class LeftWingController {
             + "left out: \(describeLeftOut())")
         guard let first = layout.slots.first, let last = layout.slots.last else {
             wingPanel.orderOut(nil)
+            wingShouldShow = false
             return
         }
 
@@ -462,7 +486,11 @@ final class LeftWingController {
         wingPanel.contentView = content
         wingPanel.appearance = sections.icon.button?.effectiveAppearance
         wingPanel.setFrame(frame, display: true)
-        if wingPanel.screen != screen || !wingPanel.isVisible { wingPanel.orderFrontRegardless() }
+        wingShouldShow = true
+        if wingPanel.screen != screen { wingPanel.orderOut(nil) }
+        if wingPanel.showOnActiveSpace() {
+            Diag.log("wing.log", "Left Wing was on another Space; brought back")
+        }
     }
 
     /// One wing.log line per change in what the Left Wing shows, and why.
@@ -504,6 +532,7 @@ final class LeftWingController {
         guard prefs.notchHoverEnabled, let notch = MenuBarScanner.currentNotch(), let span = notch.notchSpan,
               let bar = sections.icon.button?.window?.frame else {
             notchPanel.orderOut(nil)
+            notchShouldShow = false
             return
         }
         let frame = NSRect(x: span.lowerBound, y: bar.minY, width: span.upperBound - span.lowerBound, height: bar.height)
@@ -515,7 +544,8 @@ final class LeftWingController {
             notchPanel.contentView = view
             notchPanel.setFrame(frame, display: false)
         }
-        if !notchPanel.isVisible { notchPanel.orderFrontRegardless() }
+        notchShouldShow = true
+        notchPanel.showOnActiveSpace()
     }
 
     private func notchHover(_ inside: Bool) {
@@ -619,7 +649,7 @@ final class LeftWingController {
         overflowPanel.hasShadow = true
         overflowPanel.appearance = nil
         overflowPanel.setFrame(NSRect(origin: origin, size: size), display: true)
-        overflowPanel.orderFrontRegardless()
+        overflowPanel.showOnActiveSpace()
         overflowAnchor = anchor
         installClickMonitor()
     }

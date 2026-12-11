@@ -15,6 +15,10 @@ final class ItemImageCache {
     private var capturing = false
     /// Items asked for while a capture was running; captured right after it.
     private var queued: [MenuBarItem] = []
+    /// When an item's capture last came back empty (an icon that isn't drawn
+    /// anywhere has nothing to capture); retried after `retryAfter`, not every scan.
+    private var failedAt: [String: Date] = [:]
+    private static let retryAfter: TimeInterval = 60
     /// When capture last failed for lack of permission; retried after a minute.
     private var deniedAt: Date?
     private let directory: URL = {
@@ -47,8 +51,10 @@ final class ItemImageCache {
     @discardableResult
     func refresh(_ items: [MenuBarItem], prefs: WingPreferences, force: Bool = false) async -> Bool {
         guard prefs.iconPictures != .off || force else { return false }
+        let now = Date()
         let targets = items.filter { item in
             guard item.windowID != nil else { return false }
+            if !force, let failed = failedAt[item.id], now.timeIntervalSince(failed) < Self.retryAfter { return false }
             if force || prefs.iconPictures == .live || prefs.liveItems.contains(item.id) { return true }
             // Capture once, and again if the saved picture no longer fits the icon
             // (its width changed, or an app's untitled icons swapped places).
@@ -99,7 +105,11 @@ final class ItemImageCache {
             config.showsCursor = false
             guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config),
                   let cropped = Self.crop(cg, windowWidth: window.frame.width, iconWidth: item.frame.width, scale: scale),
-                  !Self.isBlank(cropped) else { continue }
+                  !Self.isBlank(cropped) else {
+                failedAt[item.id] = Date()
+                continue
+            }
+            failedAt[item.id] = nil
             missing.remove(cacheKey(item.id))
             let image = NSImage(cgImage: cropped, size: NSSize(width: CGFloat(cropped.width) / scale, height: CGFloat(cropped.height) / scale))
             let key = cacheKey(item.id)

@@ -19,6 +19,20 @@ class BarPanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// Shows the panel on the Space the user is looking at. A panel brought
+    /// forward while a full-screen Space is active gets attached to that Space
+    /// (that's what .fullScreenAuxiliary allows), and it then stays "visible"
+    /// there while missing from every desktop. Re-ordering it brings it back.
+    /// Returns true if it had to be moved.
+    @discardableResult
+    func showOnActiveSpace() -> Bool {
+        guard !isVisible || !isOnActiveSpace else { return false }
+        let wasStuck = isVisible
+        orderOut(nil)
+        orderFrontRegardless()
+        return wasStuck
+    }
 }
 
 /// One icon, drawn like a native menu bar item: no hover effect, a rounded
@@ -217,7 +231,7 @@ final class HintBubble {
         var origin = NSPoint(x: point.x - frameSize.width / 2, y: point.y - frameSize.height - 6)
         origin.x = min(max(origin.x, screen.frame.minX + 8), screen.frame.maxX - frameSize.width - 8)
         panel.setFrame(NSRect(origin: origin, size: frameSize), display: true)
-        panel.orderFrontRegardless()
+        panel.showOnActiveSpace()
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
