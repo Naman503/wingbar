@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.10: 2026-12-13
+
+### Fixed
+- **Left Wing icons appeared one by one, a beat after the native ones, when switching Spaces.** The Left Wing was hidden and redrawn on every switch (and moved between Spaces mid-swipe). There are now two: one that lives on every desktop but never on full-screen Spaces, so macOS carries it through swipes like the menu bar, and one only for revealing the bar in a full-screen app. Coming back from full screen, the desktop one becomes visible the moment the desktop's own icons are drawn: all at once, already drawn, no fade.
+- **The icon right after the notch flickered.** It's drawn by Wingbar when macOS leaves that slot blank; as a neighbour's width changed, macOS kept switching between drawing it and not, and Wingbar's copy faded out and in each time. The copy now stays while the same icon holds the slot, moves with it instantly, and fades only together with the bar.
+
 ## 0.2.9: 2026-12-13
 
 ### Fixed

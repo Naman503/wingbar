@@ -3,17 +3,17 @@ import AppKit
 /// Borderless, non-activating panel for drawing on or near the menu bar.
 /// Clicking it never steals focus from the app you're in.
 class BarPanel: NSPanel {
-    /// `perSpace`: the panel lives on the Space it was shown on, so a Space swipe
-    /// carries it away with that Space's menu bar (like the native icons) instead
-    /// of leaving it drawn over the Space sliding in. The owner shows it again on
-    /// the new Space. Otherwise it's on every Space and stays put.
-    init(level: NSWindow.Level, perSpace: Bool = false) {
+    /// `desktopsOnly`: on every desktop Space but never on a full-screen one, and
+    /// not stationary, so a Space swipe slides it along with each desktop's menu
+    /// bar (exactly like the native icons) and it's simply absent over full-screen
+    /// apps. Otherwise it's on every Space, full-screen ones included, and stays
+    /// put during swipes (for revealing the bar in full screen, and popups).
+    init(level: NSWindow.Level, desktopsOnly: Bool = false) {
+        self.perSpace = false
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         self.level = level
-        // .fullScreenAuxiliary lets the Left Wing slide down with the menu bar in a
-        // full-screen app; LeftWingController hides it whenever the bar is hidden.
-        collectionBehavior = perSpace
-            ? [.moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
+        collectionBehavior = desktopsOnly
+            ? [.canJoinAllSpaces, .ignoresCycle, .fullScreenNone]
             : [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         backgroundColor = .clear
         isOpaque = false
@@ -22,6 +22,8 @@ class BarPanel: NSPanel {
         isReleasedWhenClosed = false
         animationBehavior = .none
     }
+
+    private let perSpace: Bool
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -44,6 +46,13 @@ class BarPanel: NSPanel {
         guard isVisible else {
             orderFrontRegardless()
             return false
+        }
+        // A per-Space panel left on another Space: bring it to this one.
+        if perSpace {
+            guard !isOnActiveSpace else { return false }
+            orderOut(nil)
+            orderFrontRegardless()
+            return true
         }
         guard !isOnActiveSpace, rejoinAttempts < 2 else { return false }
         rejoinAttempts += 1
