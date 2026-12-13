@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.13: 2026-12-14
+
+### Added
+- **Screen Recording switch** (Settings › Icon pictures). Off means Wingbar never captures the screen for any reason: no icon pictures, no "Refresh Pictures Now", no live icons, no permission probe. Pictures it already saved are still shown; other icons show as app icons.
+
 ## 0.2.12: 2026-12-13
 
 ### Fixed

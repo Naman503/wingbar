@@ -87,12 +87,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let own = sections.ownWindowIDs
         Task {
             var raw = await Task.detached { MenuBarScanner.debugDescription(excluding: own) }.value
-            do {
+            if !Permissions.shared.screenRecordingAllowed {
+                raw += "\nScreenCaptureKit: not used (Screen Recording off in Settings)\n"
+            } else { do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 raw += "\nScreenCaptureKit: ok, \(content.windows.count) windows\n"
             } catch {
                 raw += "\nScreenCaptureKit: \(error.localizedDescription)\n"
-            }
+            } }
             raw += "preflight: \(CGPreflightScreenCaptureAccess())\n"
             try? raw.write(toFile: path, atomically: true, encoding: .utf8)
         }

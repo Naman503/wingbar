@@ -19,8 +19,13 @@ public struct WingPreferences: Codable, Equatable, Sendable {
     public var fallbackIconStyle: FallbackIconStyle = .monochrome
     /// Refresh live icon images (clocks, CPU graphs) this often, in seconds; 0 = never.
     public var liveRefreshInterval: Double = 3
+    /// Master switch: when false Wingbar never captures the screen, for any reason
+    /// (no pictures, no refresh, no permission probe). Saved pictures still show.
+    public var screenRecordingEnabled = true
     /// When Wingbar uses Screen Recording to picture icons.
     public var iconPictures: IconPictureMode = .captureOnce
+    /// Whether pictures may be taken right now.
+    public var mayCapture: Bool { screenRecordingEnabled && iconPictures != .off }
     /// Icons kept live even in capture-once mode (e.g. a CPU graph you keep in the Left Wing).
     public var liveItems: Set<String> = []
     /// Left Wing order when `order` is `.custom`; items not listed follow in menu bar order.
@@ -89,6 +94,7 @@ public struct WingPreferences: Codable, Equatable, Sendable {
         fallbackIconStyle = try c.decodeIfPresent(FallbackIconStyle.self, forKey: .fallbackIconStyle) ?? base.fallbackIconStyle
         liveRefreshInterval = try c.decodeIfPresent(Double.self, forKey: .liveRefreshInterval) ?? base.liveRefreshInterval
         iconPictures = try c.decodeIfPresent(IconPictureMode.self, forKey: .iconPictures) ?? base.iconPictures
+        screenRecordingEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingEnabled) ?? base.screenRecordingEnabled
         liveItems = try c.decodeIfPresent(Set<String>.self, forKey: .liveItems) ?? base.liveItems
         customOrder = try c.decodeIfPresent([String].self, forKey: .customOrder) ?? base.customOrder
         visibility = try c.decodeIfPresent(WingVisibility.self, forKey: .visibility) ?? base.visibility

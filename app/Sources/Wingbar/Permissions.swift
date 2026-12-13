@@ -15,6 +15,8 @@ final class Permissions: ObservableObject {
     private var watchers = 0
     /// Only probe ScreenCaptureKit after the user asked for it: the probe itself can prompt.
     private var askedForScreenRecording = false
+    /// False when Screen Recording is switched off in Wingbar's Settings: no probe at all.
+    var screenRecordingAllowed = true
 
     enum Pane: String {
         case accessibility = "Privacy_Accessibility"
@@ -44,7 +46,7 @@ final class Permissions: ObservableObject {
             // works, so confirm with a real (cheap) ScreenCaptureKit call.
             if CGPreflightScreenCaptureAccess() {
                 screenRecording = true
-            } else if askedForScreenRecording {
+            } else if askedForScreenRecording, screenRecordingAllowed {
                 Task {
                     let granted = (try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)) != nil
                     if granted { self.screenRecording = true }

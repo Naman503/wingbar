@@ -282,7 +282,7 @@ private struct ArrangeRow: View {
             }
             Spacer()
             if side == .leftWing {
-                if store.prefs.iconPictures == .captureOnce, row.item.windowID != nil {
+                if store.prefs.mayCapture, store.prefs.iconPictures == .captureOnce, row.item.windowID != nil {
                     Toggle(isOn: Binding(
                         get: { store.prefs.liveItems.contains(row.item.id) },
                         set: { if $0 { store.prefs.liveItems.insert(row.item.id) } else { store.prefs.liveItems.remove(row.item.id) } })) {
@@ -464,6 +464,12 @@ private struct LeftWingTab: View {
                 }
             }
             Section("Icon pictures") {
+                Toggle("Screen Recording", isOn: $store.prefs.screenRecordingEnabled)
+                if !store.prefs.screenRecordingEnabled {
+                    Text("Off: Wingbar never records or captures the screen, for any reason. Pictures it already saved are still shown; other icons show as app icons in the style above.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Delete Saved Pictures", action: model.clearPictures)
+                } else {
                 Picker("Use Screen Recording", selection: $store.prefs.iconPictures) {
                     ForEach(IconPictureMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -495,6 +501,7 @@ private struct LeftWingTab: View {
                             Button("Grant…", action: permissions.requestScreenRecording)
                         }
                     }
+                }
                 }
             }
             Section("When it's full") {

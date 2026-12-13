@@ -204,6 +204,7 @@ final class LeftWingController {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rescan() }
         }
+        Permissions.shared.screenRecordingAllowed = store.prefs.screenRecordingEnabled
         store.$prefs.dropFirst().receive(on: RunLoop.main).sink { [weak self] prefs in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -212,7 +213,9 @@ final class LeftWingController {
                 self.restartImageTimer()
                 if old.scanInterval != prefs.scanInterval { self.restartScanTimer() }
                 if old.visibility != prefs.visibility { self.updateHoverMonitor() }
-                if old.iconPictures != prefs.iconPictures || old.liveItems != prefs.liveItems { self.rescan() }
+                Permissions.shared.screenRecordingAllowed = prefs.screenRecordingEnabled
+                if old.iconPictures != prefs.iconPictures || old.liveItems != prefs.liveItems
+                    || old.screenRecordingEnabled != prefs.screenRecordingEnabled { self.rescan() }
                 self.rebuild()
                 self.setUpNotchPanel()
             }
@@ -627,7 +630,7 @@ final class LeftWingController {
         imageTimer = nil
         // Only live pictures need a timer: everything (live mode) or the icons marked live.
         let interval = prefs.liveRefreshInterval
-        let anyLive = prefs.iconPictures == .live || (prefs.iconPictures == .captureOnce && !prefs.liveItems.isEmpty)
+        let anyLive = prefs.screenRecordingEnabled && prefs.iconPictures == .live || (prefs.iconPictures == .captureOnce && !prefs.liveItems.isEmpty)
         guard interval > 0, anyLive else { return }
         imageTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1468,7 +1471,7 @@ final class LeftWingController {
         groupItem.submenu = groupMenu
         menu.addItem(groupItem)
 
-        if prefs.iconPictures == .captureOnce, item.windowID != nil {
+        if prefs.mayCapture, prefs.iconPictures == .captureOnce, item.windowID != nil {
             let live = ClosureMenuItem("Keep Picture Live") { [weak self] in
                 guard let self else { return }
                 if self.store.prefs.liveItems.contains(item.id) { self.store.prefs.liveItems.remove(item.id) } else { self.store.prefs.liveItems.insert(item.id) }

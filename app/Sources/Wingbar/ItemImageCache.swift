@@ -50,6 +50,8 @@ final class ItemImageCache {
     /// (the "Refresh Icon Pictures" button). Returns true if any size changed.
     @discardableResult
     func refresh(_ items: [MenuBarItem], prefs: WingPreferences, force: Bool = false) async -> Bool {
+        // Screen Recording switched off in Settings: never capture, not even on request.
+        guard prefs.screenRecordingEnabled else { return false }
         guard prefs.iconPictures != .off || force else { return false }
         let now = Date()
         let targets = items.filter { item in
