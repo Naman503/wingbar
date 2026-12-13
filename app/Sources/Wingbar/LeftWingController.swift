@@ -1024,6 +1024,13 @@ final class LeftWingController {
     private func activate(_ item: MenuBarItem, from view: NSView) {
         defer { (view as? WingButton)?.isHighlighted = false }
         guard let element = scan.element(for: item) else { return }
+        // Clicking the icon again closes what it opened, like the real icon. The
+        // click itself (outside the app) usually closes a menu or popover a moment
+        // before it reaches us, so "just closed" counts as open too.
+        if let popup = openPopup, popup.itemID == item.id, Date().timeIntervalSince(popup.lastSeen) < 0.4 {
+            closePopup(popup)
+            return
+        }
         let anchor = screenRect(of: view)
         closeOverflow()
         guard !prefs.needsDirectClick.contains(item.id) else { return openFallback(item, element: element, from: view, anchor: anchor) }
@@ -1033,10 +1040,48 @@ final class LeftWingController {
         let target = UncheckedSendable(element)
         Thread.detachNewThread { _ = MenuBarScanner.pressOffMain(target.value) }
         Task {
-            if await !PopupPlacer.placeNewWindow(of: item.pid, baseline: before, under: anchor) {
+            if await PopupPlacer.placeNewWindow(of: item.pid, baseline: before, under: anchor) {
+                watchPopup(of: item, windows: Self.windowIDs(of: item.pid).subtracting(before))
+            } else {
                 // The app ignored the press: remember, and try another way.
                 store.prefs.needsDirectClick.insert(item.id)
                 openFallback(item, element: element, from: view, anchor: anchor)
+            }
+        }
+    }
+
+    /// What a Left Wing icon opened (its app's menu or panel), while it's open.
+    private var openPopup: (itemID: String, pid: pid_t, windows: Set<Int>, lastSeen: Date)?
+    private var popupTimer: Timer?
+
+    private func watchPopup(of item: MenuBarItem, windows: Set<Int>) {
+        guard !windows.isEmpty else { return }
+        openPopup = (item.id, item.pid, windows, Date())
+        popupTimer?.invalidate()
+        popupTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, let popup = self.openPopup else { return timer.invalidate() }
+                if !Self.windowIDs(of: popup.pid).isDisjoint(with: popup.windows) {
+                    self.openPopup?.lastSeen = Date()
+                } else if Date().timeIntervalSince(popup.lastSeen) > 0.5 {
+                    self.openPopup = nil
+                    timer.invalidate()
+                }
+            }
+        }
+    }
+
+    /// Closes a popup that's still open (panels that don't close on outside
+    /// clicks): Escape to its app.
+    private func closePopup(_ popup: (itemID: String, pid: pid_t, windows: Set<Int>, lastSeen: Date)) {
+        openPopup = nil
+        popupTimer?.invalidate()
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Self.windowIDs(of: popup.pid).isDisjoint(with: popup.windows) else { return }
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down) // Escape
+                event?.postToPid(popup.pid)
             }
         }
     }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.7: 2026-12-13
+
+### Fixed
+- **Clicking a Left Wing icon again closes its menu or popup**, like the real icon, instead of flickering and reopening it. Panels that don't close on their own get an Escape.
+
 ## 0.2.6: 2026-12-13
 
 ### Changed
