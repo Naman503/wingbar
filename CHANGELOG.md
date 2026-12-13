@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.2.12: 2026-12-13
+
+### Fixed
+- **No Left Wing blink when switching to a full-screen app.** macOS reports the new front app a moment before the Space change, so the Left Wing was redrawn on the way over and showed for about a second on the full-screen Space before hiding. When the app being switched to has no window on the current Space, Wingbar now waits for the Space change first.
+
+### Changed
+- Removed an unused property; the once-a-second check lets macOS batch its wake-ups.
+
 ## 0.2.11: 2026-12-13
 
 ### Changed

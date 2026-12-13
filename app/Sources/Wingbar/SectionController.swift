@@ -65,11 +65,6 @@ final class SectionController {
         })
     }
 
-    /// Right edges of the dividers, in window-list coordinates, for `MenuBarSection.classify`.
-    var dividerEdges: (hidden: CGFloat?, alwaysHidden: CGFloat?) {
-        (hiddenDivider.button?.window?.frame.maxX, alwaysHiddenDivider?.button?.window?.frame.maxX)
-    }
-
     func toggle(includingAlwaysHidden: Bool) {
         state.toggle(includingAlwaysHidden: includingAlwaysHidden && alwaysHiddenDivider != nil)
         apply()

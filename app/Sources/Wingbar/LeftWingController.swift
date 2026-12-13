@@ -43,6 +43,19 @@ final class LeftWingController {
     private var overflowKinds: [WingEntry.Kind] = []
     private var appMenusMaxX: CGFloat?
     private var menuBarVisible = true
+    /// While set (and in the future), redraws wait: an app on another Space is
+    /// being switched to and the Space change hasn't arrived yet.
+    private var holdUntil: Date?
+
+    /// Whether `pid` has an ordinary window showing on the current Space, or
+    /// no ordinary windows anywhere (then no Space change is coming either).
+    private static func hasWindowOnThisSpace(_ pid: pid_t) -> Bool {
+        func windows(_ options: CGWindowListOption) -> Bool {
+            let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+            return list.contains { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
+        }
+        return windows([.optionOnScreenOnly, .excludeDesktopElements]) || !windows([.optionAll, .excludeDesktopElements])
+    }
     /// The menu bar hides itself (full-screen app, or auto-hide is on).
     private var autoHiding = false
     /// Watches for the pointer reaching the top while the bar hides itself.
@@ -116,8 +129,28 @@ final class LeftWingController {
 
     func start() {
         let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick(); self?.rescan() }
+        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // An app with no window on this Space is being switched to on
+                // another one (a full-screen app, say). macOS tells us the app
+                // changed before it says the Space did, so redrawing now put the
+                // Left Wing up on the way over, for a blink, until the Space
+                // change hid it. Hold redraws until the Space change lands.
+                if let pid, !Self.hasWindowOnThisSpace(pid) {
+                    self.holdUntil = Date().addingTimeInterval(0.7)
+                    Diag.log("wing.log", "switching to an app on another Space; holding the Left Wing")
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(720))
+                        // No Space change came after all: carry on as usual.
+                        if self.holdUntil != nil { self.holdUntil = nil; self.tick(); self.rescan() }
+                    }
+                    return
+                }
+                self.tick()
+                self.rescan()
+            }
         }
         // A launching app makes its icon a moment later; a quitting one takes it away.
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -133,6 +166,7 @@ final class LeftWingController {
         center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.holdUntil = nil
                 for panel in [self.desktopWing, self.fullScreenWing, self.desktopGap, self.fullScreenGap] { panel.spaceChanged() }
                 self.notchPanel.spaceChanged()
                 self.closeOverflow()
@@ -188,6 +222,7 @@ final class LeftWingController {
         tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        tickTimer?.tolerance = 0.25  // lets macOS batch wake-ups with other timers
         restartScanTimer()
         restartImageTimer()
         updateHoverMonitor()
@@ -357,6 +392,7 @@ final class LeftWingController {
     }
 
     private func keepPanelsOnActiveSpace() {
+        if let hold = holdUntil, Date() < hold { return }
         guard menuBarVisible, MenuBarState.statusIconsDrawn() else { return }
         if notchShouldShow { notchPanel.showOnActiveSpace() }
     }
@@ -736,6 +772,8 @@ final class LeftWingController {
     private func rebuild() {
         // Mid ⌘-drag: leave the Left Wing (and the icon being dragged) as is.
         guard !isDraggingIcon else { return }
+        // Mid switch to another Space: leave it as is until the Space changes.
+        if let hold = holdUntil, Date() < hold { return }
         let entries = entries()
         guard let notch = scan.notch ?? MenuBarScanner.currentNotch(),
               let screen = NSScreen.screens.first(where: { $0.frame == notch.screenFrame }),
