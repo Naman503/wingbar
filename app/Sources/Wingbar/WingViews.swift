@@ -20,6 +20,14 @@ class BarPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Re-joins left on the current Space since the last Space change. In some
+    /// states macOS never reports a panel as on the active Space, so retrying
+    /// forever would hide and re-show it every second (a visible flicker).
+    private var rejoinAttempts = 0
+
+    /// Call when the active Space changes: allows fresh re-join attempts.
+    func spaceChanged() { rejoinAttempts = 0 }
+
     /// Shows the panel on the Space the user is looking at. A panel brought
     /// forward while a full-screen Space is active gets attached to that Space
     /// (that's what .fullScreenAuxiliary allows), and it then stays "visible"
@@ -27,11 +35,15 @@ class BarPanel: NSPanel {
     /// Returns true if it had to be moved.
     @discardableResult
     func showOnActiveSpace() -> Bool {
-        guard !isVisible || !isOnActiveSpace else { return false }
-        let wasStuck = isVisible
+        guard isVisible else {
+            orderFrontRegardless()
+            return false
+        }
+        guard !isOnActiveSpace, rejoinAttempts < 2 else { return false }
+        rejoinAttempts += 1
         orderOut(nil)
         orderFrontRegardless()
-        return wasStuck
+        return true
     }
 }
 

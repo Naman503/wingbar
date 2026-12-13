@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.2.4: 2026-12-13
+
+### Fixed
+- **A flash of extra icons when the menu bar appeared.** A scan taken while the bar was still sliding in (or a Space still switching) reported nearly every icon as not drawn, and they all showed in the Left Wing for a second. Newly hidden icons now need a second scan, about 0.3 s later, to agree; icons that come back leave at once.
+- **Flicker after Space changes.** In some states macOS never reports the Left Wing as on the active Space, and it was being re-shown every second. Re-joining is now tried twice per Space change.
+
+### Changed
+- **The Left Wing appears and disappears like the native icons:** an in-place fade from dim to full brightness (0.25 s in, 0.2 s out), starting together with the bar. In full screen it starts leaving as soon as the pointer leaves the slid-down area (bar plus the app's toolbar) instead of after macOS has finished hiding the bar.
+- Showing and hiding reuse the existing icons instead of rebuilding them, and the bar is checked 30 times a second while the pointer is near the top.
+
 ## 0.2.3: 2026-12-12
 
 ### Fixed

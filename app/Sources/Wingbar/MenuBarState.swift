@@ -67,6 +67,30 @@ enum MenuBarState {
         }
     }
 
+    /// Whether a menu is open anywhere (a menu bar menu or a status item's menu):
+    /// the bar stays put then, even with the pointer below it.
+    static func isMenuOpen() -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return list.contains { ($0[kCGWindowLayer as String] as? Int).map { $0 >= menuLevel && $0 < menuLevel + 10 } ?? false }
+    }
+
+    /// How far down from the top the slid-in area reaches in a full-screen app:
+    /// the menu bar plus the app's own toolbar, which slides down with it (e.g.
+    /// Brave's tab strip). macOS keeps the bar while the pointer is over either.
+    static func revealedHeight(minimum: CGFloat) -> CGFloat {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let barLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
+        let heights = list.compactMap { w -> CGFloat? in
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer > barLevel, layer <= barLevel + 3,
+                  (w[kCGWindowOwnerPID as String] as? Int32) != getpid(),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], b["Y"] == 0,
+                  let width = b["Width"], width > 600 else { return nil }
+            return b["Height"]
+        }
+        return max(minimum, heights.max() ?? 0)
+    }
+
     /// Whether the menu bar is showing. On a normal desktop it always is; when it
     /// hides itself, only while it has slid down (status icons are drawn then).
     static func isMenuBarVisible() -> Bool {
