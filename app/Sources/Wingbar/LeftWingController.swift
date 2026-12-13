@@ -18,6 +18,12 @@ final class LeftWingController {
 
     private let wingPanel = BarPanel(level: .statusBar)
     private let notchPanel = BarPanel(level: .statusBar)
+    /// Draws icons macOS leaves undrawn in their own slot right of the notch
+    /// (it skips the first slot past the notch when it's too close), so the
+    /// right side has no hole.
+    private let gapPanel = BarPanel(level: .statusBar)
+    private var gapShouldShow = false
+    private var gapSignature = ""
     private let overflowPanel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
 
     private var scan = ScanResult()
@@ -65,6 +71,20 @@ final class LeftWingController {
     private var pointerInNotch = false
     private var clickMonitor: Any?
     var openSettings: (() -> Void)?
+    /// Moves a real icon to a side of Wingbar's line, before another icon (the Arranger does it).
+    var placeItem: ((_ id: String, _ side: Arranger.Side, _ before: String?) -> Void)?
+    /// Whether the Arranger is moving icons right now.
+    var isArranging: () -> Bool = { false }
+    /// Icons on the bar in the previous scan, to tell a relaunched app's icon
+    /// (absent before) from one the user ⌘-dragged across the line (present before).
+    private var lastPresentIDs = Set<String>()
+    /// Side changes until then are Wingbar's own doing (restoring, revealing).
+    private var ownMovesUntil = Date.distantPast
+    /// A Left Wing icon is being ⌘-dragged: keep the Left Wing up meanwhile.
+    private var isDraggingIcon = false
+    /// A ⌘-drag made in full screen, done once back on a desktop (Wingbar never
+    /// moves icons while a full-screen app is in front).
+    private var pendingPlacement: (id: String, side: Arranger.Side, before: String?)?
 
     private enum OverflowAnchor: Equatable {
         case notch
@@ -99,6 +119,7 @@ final class LeftWingController {
                 guard let self else { return }
                 self.wingPanel.spaceChanged()
                 self.notchPanel.spaceChanged()
+                self.gapPanel.spaceChanged()
                 self.closeOverflow()
                 self.tick()
                 self.keepPanelsOnActiveSpace()
@@ -190,6 +211,103 @@ final class LeftWingController {
         }
     }
 
+    // MARK: - ⌘-drag and remembered layout
+
+    /// A Left Wing icon was ⌘-dragged and dropped at `point`: in the Left Wing it
+    /// changes its place there; past the notch it goes to the right side, where dropped.
+    private func commandDropped(_ id: String, at point: NSPoint) {
+        guard let notch = MenuBarScanner.currentNotch(), let span = notch.notchSpan else { return }
+        let lineEdge = sections.hiddenDivider.button?.window?.frame.maxX ?? .infinity
+        if point.x >= span.upperBound {
+            // Right side: before the first drawn icon right of the drop point.
+            let drawn = scan.items.filter { $0.placement == .visible && $0.windowID != nil && $0.id != id }
+                .sorted { $0.frame.minX < $1.frame.minX }
+            let next = drawn.first { $0.frame.midX > point.x }
+            let side: Arranger.Side = (next.map { $0.frame.minX >= lineEdge - 1 } ?? true) ? .menuBar : .leftWing
+            requestPlacement(id, side, next?.id)
+        } else if point.x < span.lowerBound {
+            // Within the Left Wing: before the icon now right of the drop point.
+            let wing = WingOrdering.sorted(hiddenItems, by: prefs).filter { $0.id != id && $0.windowID != nil }
+            let slots = wingPanel.contentView?.subviews.compactMap { $0 as? WingButton } ?? []
+            let next = wing.first { other in
+                guard let button = slots.first(where: { $0.identifier?.rawValue == other.id }) else { return false }
+                return screenRect(of: button).midX > point.x
+            }
+            requestPlacement(id, .leftWing, next?.id)
+        }
+    }
+
+    private func requestPlacement(_ id: String, _ side: Arranger.Side, _ before: String?) {
+        if autoHiding {
+            pendingPlacement = (id, side, before)
+            let name = item(id).map(hintName) ?? "That icon"
+            if let notch = MenuBarScanner.currentNotch(), let span = notch.notchSpan, let screen = NSScreen.screens.first {
+                hint.show("\(name) moves there when you leave full screen.",
+                          below: NSPoint(x: (span.lowerBound + span.upperBound) / 2, y: hintAnchorY), on: screen)
+            }
+            return
+        }
+        ownMovesUntil = Date().addingTimeInterval(8)
+        placeItem?(id, side, before)
+    }
+
+    /// Keeps icons where the user arranged them. An app that quits and reopens
+    /// gets its icon back on its saved side (next to its saved neighbour); an icon
+    /// the user ⌘-drags across the line natively becomes the new saved choice.
+    private func reconcileLayout(with result: ScanResult) {
+        let lineEdge = sections.hiddenDivider.button?.window?.frame.maxX ?? .infinity
+        let onBar = result.items.filter { $0.windowID != nil && $0.placement != .parked }.sorted { $0.frame.minX < $1.frame.minX }
+        let present = Set(onBar.map(\.id))
+        defer { lastPresentIDs = present }
+        let current = onBar.filter { $0.frame.minX < lineEdge - 1 }.map(\.id) + [WingPreferences.line]
+            + onBar.filter { $0.frame.minX >= lineEdge - 1 }.map(\.id)
+        var layout = prefs.savedLayout
+        if layout.isEmpty {
+            store.prefs.savedLayout = current
+            return
+        }
+        // Never move icons while a full-screen app is in front (the bar is only peeking).
+        guard menuBarVisible, !autoHiding, !isRevealing, !isArranging(), Date() > ownMovesUntil, !MoveEngine.isPostingEvents else { return }
+        if let pending = pendingPlacement {
+            pendingPlacement = nil
+            requestPlacement(pending.id, pending.side, pending.before)
+            return
+        }
+
+        var layoutChanged = false
+        for item in onBar {
+            let isLeft = item.frame.minX < lineEdge - 1
+            guard let savedLeft = prefs.savedSideIsLeft(item.id) else {
+                // New icon: remember it where it appeared.
+                layout.insert(item.id, at: isLeft ? (layout.firstIndex(of: WingPreferences.line) ?? 0) : layout.count)
+                layoutChanged = true
+                continue
+            }
+            guard savedLeft != isLeft else { continue }
+            if lastPresentIDs.contains(item.id) {
+                // The user moved it across the line: that's the new choice.
+                layout.removeAll { $0 == item.id }
+                let line = layout.firstIndex(of: WingPreferences.line) ?? 0
+                layout.insert(item.id, at: isLeft ? line : line + 1)
+                layoutChanged = true
+            } else {
+                // Came back (app relaunched) on the wrong side: put it back, next to its
+                // saved right-hand neighbour if that's still there. One at a time.
+                let side: Arranger.Side = savedLeft ? .leftWing : .menuBar
+                let after = layout.drop(while: { $0 != item.id }).dropFirst()
+                let neighbour = after.first { id in
+                    id != WingPreferences.line && present.contains(id) && prefs.savedSideIsLeft(id) == savedLeft
+                }
+                Diag.log("wing.log", "\(item.displayName) came back on the \(isLeft ? "left" : "right"); moving it to its saved side")
+                ownMovesUntil = Date().addingTimeInterval(8)
+                placeItem?(item.id, side, neighbour)
+                break
+            }
+        }
+        if layoutChanged { store.prefs.savedLayout = layout }
+        _ = current
+    }
+
     /// The panels that should be showing are on the Space being looked at.
     private func keepPanelsOnActiveSpace() {
         if wingShouldShow, wingPanel.showOnActiveSpace() {
@@ -201,12 +319,15 @@ final class LeftWingController {
     private func tick() {
         keepPanelsOnActiveSpace()
         let maxX = MenuBarState.appMenusMaxX()
-        let hiding = MenuBarState.isAutoHiding()
+        // A shown menu bar always has some icon drawn (the clock at least); none
+        // drawn means it's hidden, whatever the front app says about full screen.
+        let drawn = MenuBarState.statusIconsDrawn()
+        let hiding = MenuBarState.isAutoHiding() || !drawn
         if hiding != autoHiding {
             autoHiding = hiding
             updateRevealWatch()
         }
-        let visible = hiding ? MenuBarState.statusIconsDrawn() : true
+        let visible = drawn
         if let anchor = sections.icon.button?.effectiveAppearance {
             wingPanel.appearance = anchor
             // Pictures carry the bar's look; when it flips light/dark, use (or take) the other set.
@@ -259,9 +380,10 @@ final class LeftWingController {
         if fromTop > revealedHeight + 4 {
             // Leaving the slid-down area: the bar is about to slide away, so go with it
             // (unless a menu is open, which keeps the bar).
-            if pointerLeftAt == nil, !MenuBarState.isMenuOpen() {
+            if pointerLeftAt == nil, !isDraggingIcon, !MenuBarState.isMenuOpen() {
                 pointerLeftAt = Date()
                 hideWing()
+                hideGap()
             }
         } else if pointerLeftAt != nil {
             // Came back before the bar went: show again.
@@ -308,9 +430,9 @@ final class LeftWingController {
             let result = await MenuBarScanner.scanInBackground(excluding: own)
             // A newer scan already landed; this one is stale.
             guard generation > appliedGeneration else { return }
-            // With the bar hidden (full screen), every icon reads as "not drawn";
-            // keep the last scan taken while it showed.
-            if autoHiding && !MenuBarState.statusIconsDrawn() { return }
+            // With the bar hidden, every icon reads as "not drawn"; keep the last
+            // scan taken while it showed.
+            if !MenuBarState.statusIconsDrawn() { return }
             let firstScan = appliedGeneration == 0
             appliedGeneration = generation
             scan = result
@@ -323,6 +445,7 @@ final class LeftWingController {
             unconfirmedHidden = Set(fresh.map(\.id))
             hiddenItems = confirmed
             if !fresh.isEmpty { rescan(after: .milliseconds(350)) }
+            reconcileLayout(with: result)
             await images.refresh(hiddenItems, prefs: prefs)
             rebuild()
             setUpNotchPanel()
@@ -416,8 +539,19 @@ final class LeftWingController {
     }
 
     /// Items (and groups standing in for their members) in display order.
+    /// Hidden icons whose real slot is wholly right of the notch and on screen:
+    /// they're drawn there (the gap filler), not in the Left Wing.
+    private var inPlaceItems: [MenuBarItem] {
+        guard let notch = scan.notch ?? MenuBarScanner.currentNotch(), let span = notch.notchSpan else { return [] }
+        return hiddenItems.filter { item in
+            item.windowID != nil && item.placement != .parked && prefs.group(containing: item.id) == nil
+                && item.frame.minX >= span.upperBound && item.frame.maxX <= notch.screenFrame.maxX
+        }
+    }
+
     private func entries() -> [WingEntry] {
-        let ordered = WingOrdering.sorted(hiddenItems, by: prefs)
+        let inPlace = Set(inPlaceItems.map(\.id))
+        let ordered = WingOrdering.sorted(hiddenItems.filter { !inPlace.contains($0.id) }, by: prefs)
         var result = [WingEntry]()
         var placedGroups = Set<UUID>()
         for item in ordered {
@@ -455,12 +589,15 @@ final class LeftWingController {
     // MARK: - Left Wing
 
     private func rebuild() {
+        // Mid ⌘-drag: leave the Left Wing (and the icon being dragged) as is.
+        guard !isDraggingIcon else { return }
         let entries = entries()
         guard let notch = scan.notch ?? MenuBarScanner.currentNotch(),
               let screen = NSScreen.screens.first(where: { $0.frame == notch.screenFrame }),
               let bar = sections.icon.button?.window?.frame,
               prefs.leftWingEnabled, menuBarVisible, pointerLeftAt == nil, let menusMaxX = appMenusMaxX else {
             hideWing()
+            hideGap()
             overflowKinds = entries.map(\.kind)
             let why = !prefs.leftWingEnabled ? "turned off" : !menuBarVisible || pointerLeftAt != nil ? "menu bar hidden"
                 : appMenusMaxX == nil ? "can't read the front app's menus" : "no notched screen"
@@ -478,6 +615,7 @@ final class LeftWingController {
         logWing("menus end \(Int(menusMaxX)), room \(region.map { "\(Int($0.lowerBound))–\(Int($0.upperBound))" } ?? "none"); "
             + "shown: \(describe(shownKinds)); overflow: \(describe(layout.overflow)); "
             + "left out: \(describeLeftOut())")
+        updateGap(bar: bar, screen: screen)
         guard let first = layout.slots.first, let last = layout.slots.last else {
             hideWing()
             return
@@ -535,6 +673,8 @@ final class LeftWingController {
                     guard let self, let current = self.item(id) else { return }
                     self.showContextMenu(for: current, event: event, in: b)
                 }
+                button.onCommandDrop = { [weak self] _, point in self?.commandDropped(id, at: point) }
+                button.onDragStateChange = { [weak self] dragging in self?.isDraggingIcon = dragging }
             case let .entry(.group(id)):
                 guard let group = prefs.groups.first(where: { $0.id.uuidString == id }) else { continue }
                 button.image = groupImage(group)
@@ -583,6 +723,74 @@ final class LeftWingController {
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             wingPanel.animator().alphaValue = wingAlpha
         }
+    }
+
+    // MARK: - Gap filler (right of the notch)
+
+    private func makeButton(for item: MenuBarItem, frame: NSRect) -> WingButton {
+        let id = item.id
+        let button = WingButton(frame: frame)
+        button.scale = scaleFactor
+        button.image = displayImage(for: item)
+        button.toolTip = item.displayName
+        button.identifier = NSUserInterfaceItemIdentifier(id)
+        button.onClick = { [weak self] b in
+            guard let self, let current = self.item(id) else { return }
+            self.activate(current, from: b)
+        }
+        button.onRightClick = { [weak self] b, event in
+            guard let self, let current = self.item(id) else { return }
+            self.showContextMenu(for: current, event: event, in: b)
+        }
+        button.onCommandDrop = { [weak self] _, point in self?.commandDropped(id, at: point) }
+        button.onDragStateChange = { [weak self] dragging in self?.isDraggingIcon = dragging }
+        return button
+    }
+
+    private func updateGap(bar: NSRect, screen: NSScreen) {
+        let items = inPlaceItems.sorted { $0.frame.minX < $1.frame.minX }
+        guard let first = items.first, let last = items.last else { return hideGap() }
+        let frame = NSRect(x: first.frame.minX, y: bar.minY, width: last.frame.maxX - first.frame.minX, height: bar.height)
+        let signature = "\(frame)|\(scaleFactor)|" + items.map { item in
+            "\(item.id)@\(item.frame.minX)/\(displayImage(for: item).map { "\(ObjectIdentifier($0).hashValue)" } ?? "-")"
+        }.joined(separator: ",")
+        if signature != gapSignature || gapPanel.contentView == nil {
+            gapSignature = signature
+            let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
+            for item in items {
+                content.addSubview(makeButton(for: item, frame: NSRect(x: item.frame.minX - frame.minX, y: 0,
+                                                                       width: item.frame.width, height: frame.height)))
+            }
+            gapPanel.contentView = content
+            gapPanel.appearance = sections.icon.button?.effectiveAppearance
+            gapPanel.setFrame(frame, display: true)
+        }
+        let appearing = !gapShouldShow || !gapPanel.isVisible
+        gapShouldShow = true
+        if gapPanel.screen != screen { gapPanel.orderOut(nil) }
+        if appearing { gapPanel.alphaValue = 0; gapPanel.setFrame(frame, display: false) }
+        gapPanel.showOnActiveSpace()
+        guard appearing else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            gapPanel.animator().alphaValue = 1
+        }
+    }
+
+    private func hideGap() {
+        guard gapShouldShow else { return }
+        gapShouldShow = false
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            gapPanel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.gapShouldShow else { return }
+                self.gapPanel.orderOut(nil)
+            }
+        })
     }
 
     /// Hides the Left Wing with the same fade in reverse, keeping its views for next time.
@@ -789,16 +997,17 @@ final class LeftWingController {
             closeOverflow()
             return
         }
+        let anchor = screenRect(of: view)
         closeOverflow()
-        guard !prefs.needsDirectClick.contains(item.id) else { return reveal(item) }
+        guard !prefs.needsDirectClick.contains(item.id) else { return reveal(item, under: anchor) }
         let before = Self.windowIDs(of: item.pid)
         MenuBarScanner.press(element)
         Task {
-            try? await Task.sleep(for: .milliseconds(700))
-            if Self.windowIDs(of: item.pid).subtracting(before).isEmpty {
+            // The popup opens where the real icon is; bring it under the Left Wing icon.
+            if await !PopupPlacer.placeNewWindow(of: item.pid, baseline: before, under: anchor) {
                 // The app ignored the press: remember, and show the real icon instead.
                 store.prefs.needsDirectClick.insert(item.id)
-                reveal(item)
+                reveal(item, under: anchor)
             }
         }
     }
@@ -814,7 +1023,7 @@ final class LeftWingController {
     /// For icons that ignore remote clicks: ⌘-drag the real icon into view
     /// (just right of Wingbar's line), click it, wait for its menu or popover to
     /// close, then move it back where it was.
-    private func reveal(_ item: MenuBarItem) {
+    private func reveal(_ item: MenuBarItem, under anchor: NSRect? = nil) {
         guard !isRevealing else { return }
         guard prefs.moveToOpen, item.windowID != nil, item.pid != 0, !prefs.unmovable.contains(item.id) else { return showStuckHint(item) }
         isRevealing = true
@@ -844,6 +1053,9 @@ final class LeftWingController {
                 }
                 let baseline = MoveEngine.windowIDs(of: current.pid)
                 let opened = try await mover.click(window: window, pid: current.pid)
+                if opened, let anchor {
+                    await PopupPlacer.placeNewWindow(of: current.pid, baseline: baseline, under: anchor, timeout: .milliseconds(300))
+                }
                 if !opened, let frame = MoveEngine.bounds(of: window), let screen = NSScreen.screens.first {
                     hint.show("Wingbar moved \(hintName(item)) here. Click it; it goes back when you're done.",
                               below: NSPoint(x: frame.midX, y: hintAnchorY), on: screen)

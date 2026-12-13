@@ -44,8 +44,8 @@ public struct WingLayoutResult: Equatable, Sendable {
 
 public enum WingLayout {
     /// The free span of the left wing: after the app menus (plus a gap) up to the
-    /// notch (minus a small margin). nil when there's no notch or no room at all.
-    public static func region(notch: NotchGeometry, appMenusMaxX: CGFloat, gapAfterMenus: CGFloat, notchMargin: CGFloat = 8) -> ClosedRange<CGFloat>? {
+    /// notch (minus the same small gap macOS leaves right of it). nil when there's no notch or no room at all.
+    public static func region(notch: NotchGeometry, appMenusMaxX: CGFloat, gapAfterMenus: CGFloat, notchMargin: CGFloat = 3) -> ClosedRange<CGFloat>? {
         guard let span = notch.notchSpan else { return nil }
         let start = max(appMenusMaxX + gapAfterMenus, notch.screenFrame.minX)
         let end = span.lowerBound - notchMargin

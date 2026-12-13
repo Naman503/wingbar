@@ -61,6 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showOnboarding()
         }
         leftWing.openSettings = { [weak self] in self?.showSettings() }
+        leftWing.placeItem = { [weak self] id, side, before in
+            guard let arranger = self?.arranger else { return }
+            Task { await arranger.place(id, side: side, before: before) }
+        }
+        leftWing.isArranging = { [weak self] in self?.arranger.busy ?? false }
         leftWing.start()
         applyPreferences(WingStore.shared.prefs, previous: nil)
         prefsObserver = WingStore.shared.$prefs.dropFirst().scan((WingStore.shared.prefs, WingStore.shared.prefs)) { ($0.1, $1) }

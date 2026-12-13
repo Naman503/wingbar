@@ -53,6 +53,17 @@ public struct WingPreferences: Codable, Equatable, Sendable {
     public var needsDirectClick: Set<String> = []
     /// Items whose app ignores synthetic moves; arranging plans around them.
     public var unmovable: Set<String> = []
+    /// The menu bar as the user last arranged it, left to right, with
+    /// `WingPreferences.line` marking Wingbar's line. Icons that come back
+    /// (an app relaunched) are put back on their side, next to their neighbours.
+    public var savedLayout: [String] = []
+    public static let line = "§line"
+
+    /// Which side of the line the user put an icon on, if remembered.
+    public func savedSideIsLeft(_ id: String) -> Bool? {
+        guard let index = savedLayout.firstIndex(of: id), let line = savedLayout.firstIndex(of: Self.line) else { return nil }
+        return index < line
+    }
 
     public init() {}
 
@@ -93,6 +104,7 @@ public struct WingPreferences: Codable, Equatable, Sendable {
         groups = try c.decodeIfPresent([ItemGroup].self, forKey: .groups) ?? base.groups
         needsDirectClick = try c.decodeIfPresent(Set<String>.self, forKey: .needsDirectClick) ?? base.needsDirectClick
         unmovable = try c.decodeIfPresent(Set<String>.self, forKey: .unmovable) ?? base.unmovable
+        savedLayout = try c.decodeIfPresent([String].self, forKey: .savedLayout) ?? base.savedLayout
     }
 }
 

@@ -57,14 +57,70 @@ final class WingButton: NSView {
     var isHighlighted = false { didSet { needsDisplay = true } }
     var onClick: ((WingButton) -> Void)?
     var onRightClick: ((WingButton, NSEvent) -> Void)?
+    /// ⌘-drag, like real menu bar icons: called with the drop point (screen coordinates).
+    var onCommandDrop: ((WingButton, NSPoint) -> Void)?
+    /// Called when a ⌘-drag starts and ends, so the Left Wing stays up meanwhile.
+    var onDragStateChange: ((Bool) -> Void)?
+    private var dragStart: NSPoint?
+    /// A copy of the icon that follows the pointer anywhere along the bar (the
+    /// Left Wing panel itself ends at the notch).
+    private var ghost: NSPanel?
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { return rightMouseDown(with: event) }
+        if event.modifierFlags.contains(.command), onCommandDrop != nil {
+            dragStart = NSEvent.mouseLocation
+            return
+        }
         isHighlighted = true
         onClick?(self)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let dragStart, let window else { return }
+        let pointer = NSEvent.mouseLocation
+        if ghost == nil {
+            guard abs(pointer.x - dragStart.x) > 3 else { return }
+            ghost = makeGhost(at: window.convertToScreen(convert(bounds, to: nil)))
+            alphaValue = 0.25
+            onDragStateChange?(true)
+        }
+        guard let ghost else { return }
+        let start = window.convertToScreen(convert(bounds, to: nil))
+        ghost.setFrameOrigin(NSPoint(x: start.minX + pointer.x - dragStart.x, y: start.minY))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragStart != nil else { return }
+        dragStart = nil
+        guard let ghost else { return } // ⌘-click without a drag does nothing, like the menu bar
+        self.ghost = nil
+        let drop = NSEvent.mouseLocation
+        alphaValue = 1
+        onDragStateChange?(false)
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; ghost.animator().alphaValue = 0 },
+                                            completionHandler: { ghost.orderOut(nil) })
+        onCommandDrop?(self, drop)
+    }
+
+    private func makeGhost(at frame: NSRect) -> NSPanel {
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        let copy = WingButton(frame: NSRect(origin: .zero, size: frame.size))
+        copy.image = image
+        copy.scale = scale
+        copy.alphaValue = 0.85
+        panel.contentView = copy
+        panel.orderFrontRegardless()
+        return panel
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -123,8 +179,6 @@ final class WingRow: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)

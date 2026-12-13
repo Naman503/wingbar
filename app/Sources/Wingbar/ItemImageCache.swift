@@ -88,7 +88,11 @@ final class ItemImageCache {
                 Task { await self.capture(next) }
             }
         }
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else {
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        } catch {
+            Diag.log("pictures.log", "no Screen Recording access: \(error.localizedDescription)")
             deniedAt = Date()
             return false
         }
@@ -98,17 +102,30 @@ final class ItemImageCache {
         let scale: CGFloat = 2
         var resized = false
         for item in targets {
-            guard let id = item.windowID, let window = windows[id] else { continue }
+            guard let id = item.windowID, let window = windows[id] else {
+                Diag.log("pictures.log", "\(item.displayName): window \(item.windowID.map(String.init) ?? "none") not offered for capture")
+                failedAt[item.id] = Date()
+                continue
+            }
             let config = SCStreamConfiguration()
             config.width = Int(window.frame.width * scale)
             config.height = Int(window.frame.height * scale)
             config.showsCursor = false
-            guard let cg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config),
-                  let cropped = Self.crop(cg, windowWidth: window.frame.width, iconWidth: item.frame.width, scale: scale),
-                  !Self.isBlank(cropped) else {
+            let cg: CGImage
+            do {
+                cg = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
+            } catch {
+                Diag.log("pictures.log", "\(item.displayName): capture failed: \(error.localizedDescription)")
                 failedAt[item.id] = Date()
                 continue
             }
+            guard let cropped = Self.crop(cg, windowWidth: window.frame.width, iconWidth: item.frame.width, scale: scale),
+                  !Self.isBlank(cropped) else {
+                Diag.log("pictures.log", "\(item.displayName): captured \(cg.width)×\(cg.height) but it's empty (\(item.placement.rawValue), window \(Int(window.frame.minX)),\(Int(window.frame.width)) on screen: \(window.isOnScreen))")
+                failedAt[item.id] = Date()
+                continue
+            }
+            Diag.log("pictures.log", "\(item.displayName): saved picture \(cropped.width)×\(cropped.height)")
             failedAt[item.id] = nil
             missing.remove(cacheKey(item.id))
             let image = NSImage(cgImage: cropped, size: NSSize(width: CGFloat(cropped.width) / scale, height: CGFloat(cropped.height) / scale))

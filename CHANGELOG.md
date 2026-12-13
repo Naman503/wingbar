@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.2.5: 2026-12-13
+
+### Added
+- **⌘-drag in the Left Wing**, like real menu bar icons: reorder icons there, or drag one past the notch onto the right side. A copy of the icon follows the pointer. A drag made in full screen is carried out once you're back on a desktop (Wingbar never moves icons over a full-screen app).
+- **Popups open under the Left Wing icon.** Panels and popovers that apps open from their real icon are moved to hang right below the Left Wing copy you clicked.
+- **Your layout is remembered.** Arranging icons (Arrange tab, or ⌘-drag) saves which side of the line each one is on; an app that quits and reopens gets its icon put back on its side, next to its old neighbour.
+
+### Fixed
+- **A blank slot right of the notch.** macOS leaves the first slot past the notch empty when an icon there sits too close to it. Wingbar now draws that icon in its own slot.
+- **Icons macOS isn't drawing couldn't be moved.** Arranging now moves the drawn icons around them instead.
+- The Left Wing now ends 3 pt from the notch, the same gap macOS leaves on the right (was 8 pt).
+- The menu bar counts as hidden whenever no status icon is drawn, so a scan taken then can't fill the Left Wing with every icon.
+- Real icon pictures: failed captures are now logged with the reason to `~/Library/Logs/Wingbar/pictures.log`.
+
 ## 0.2.4: 2026-12-13
 
 ### Fixed

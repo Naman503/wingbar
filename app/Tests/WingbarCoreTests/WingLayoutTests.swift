@@ -10,7 +10,7 @@ final class WingLayoutTests: XCTestCase {
 
     func testRegionSitsBetweenMenusAndNotch() {
         // ChatGPT's menus end around x 365; the notch starts at 790.
-        XCTAssertEqual(WingLayout.region(notch: notch, appMenusMaxX: 365, gapAfterMenus: 16), 381...782)
+        XCTAssertEqual(WingLayout.region(notch: notch, appMenusMaxX: 365, gapAfterMenus: 16), 381...787)
         XCTAssertNil(WingLayout.region(notch: notch, appMenusMaxX: 780, gapAfterMenus: 16))
         let external = NotchGeometry(screenFrame: screen, leftArea: nil, rightArea: nil)
         XCTAssertNil(WingLayout.region(notch: external, appMenusMaxX: 100, gapAfterMenus: 16))

@@ -46,7 +46,7 @@ final class Arranger: ObservableObject {
     var didChange: (() -> Void)?
 
     private static let fixedByMacOS: Set<String> = ["com.apple.menuextra.clock", "com.apple.menuextra.controlcenter"]
-    private static let line = "§line"
+    private static let line = WingPreferences.line
 
     init(sections: SectionController) {
         self.sections = sections
@@ -131,9 +131,21 @@ final class Arranger: ObservableObject {
     // MARK: - Apply
 
     /// Turns the draft into real moves, in one pass.
+    /// Places one icon (from a ⌘-drag in the Left Wing, or restoring the saved
+    /// layout): just before `beforeID` on `side`, or at that side's drop zone.
+    func place(_ id: String, side: Side, before beforeID: String?) async {
+        guard !busy else { return }
+        await refresh()
+        let rows = side == .menuBar ? menuBarRows : leftWingRows
+        drop(id, before: beforeID.flatMap { b in rows.first { $0.id == b } }, in: side)
+        apply()
+    }
+
     func apply() {
         guard !busy, hasChanges else { return }
         let desired = draftOrder()
+        // This is the arrangement the user wants; remember it for apps that relaunch.
+        store.prefs.savedLayout = desired
         busy = true
         message = "Arranging… keep the mouse still"
         Task {
@@ -212,7 +224,11 @@ final class Arranger: ObservableObject {
         var fixed: Set<String> = [Self.line]
         fixed.formUnion(store.prefs.unmovable)
         fixed.formUnion(fresh.items.filter { Self.fixedByMacOS.contains($0.identifier ?? "") }.map(\.id))
-        guard let steps = ArrangePlan.steps(current: current, desired: wanted, fixed: fixed) else {
+        // An icon macOS isn't drawing (in the slot by the notch) can't be picked up:
+        // prefer plans that move the drawn icons around it instead.
+        let undrawn = Set(fresh.items.filter { $0.placement == .underNotch && $0.frame.minX >= lineEdge - 1 }.map(\.id))
+        guard let steps = ArrangePlan.steps(current: current, desired: wanted, fixed: fixed.union(undrawn))
+                ?? ArrangePlan.steps(current: current, desired: wanted, fixed: fixed) else {
             problems.append("Two icons that can't be moved would have to swap places, so that part was skipped.")
             return .done
         }
