@@ -8,6 +8,9 @@ import WingbarCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sections: SectionController!
+    /// Keeps App Nap off: napping delays Wingbar's pointer events and timers by up
+    /// to a second after a long idle, so the Left Wing showed up late.
+    private var noNap: NSObjectProtocol?
     private var settingsModel: SettingsModel!
     private var settingsWindow: WindowPresenter<SettingsView>!
     private var onboardingWindow: WindowPresenter<OnboardingView>!
@@ -19,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var prefsObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        noNap = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
+                                                      reason: "Shows the Left Wing as soon as the menu bar appears")
         MenuBarScanner.setUpAccessibilityTimeout()
         // The login item remembers where the app was when it was turned on;
         // re-register so it follows this copy after a move or an update.

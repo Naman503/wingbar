@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.8: 2026-12-13
+
+### Fixed
+- **The Left Wing showed up late after the Mac sat idle a while.** macOS's App Nap was throttling Wingbar's pointer events and timers in the background; Wingbar now opts out (it still lets the Mac sleep). Each full-screen reveal is timed in `wing.log`.
+
 ## 0.2.7: 2026-12-13
 
 ### Fixed

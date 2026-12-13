@@ -348,6 +348,10 @@ final class LeftWingController {
         let appeared = visible && !menuBarVisible
         menuBarVisible = visible
         rebuild()
+        if appeared, autoHiding, let at = pointerAtTopAt {
+            Diag.log("wing.log", "bar revealed; Left Wing shown \(Int(Date().timeIntervalSince(at) * 1000)) ms after the pointer reached the top")
+        }
+        if !visible || appeared { pointerAtTopAt = nil }
         // Placements read while the bar was hidden say "not drawn" for every icon;
         // read them again once it has finished sliding in.
         if appeared && autoHiding { rescan(after: .milliseconds(300)) }
@@ -370,9 +374,13 @@ final class LeftWingController {
         }
     }
 
+    /// When the pointer reached the top edge (for timing the reveal in wing.log).
+    private var pointerAtTopAt: Date?
+
     private func pointerMovedWhileHiding() {
         guard let screen = NSScreen.screens.first else { return }
         let fromTop = screen.frame.maxY - NSEvent.mouseLocation.y
+        if fromTop <= 2, !menuBarVisible, pointerAtTopAt == nil { pointerAtTopAt = Date() }
         if (fromTop <= 60 || menuBarVisible), revealTimer == nil {
             revealTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.checkReveal() }
