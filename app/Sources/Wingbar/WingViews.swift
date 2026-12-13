@@ -3,12 +3,18 @@ import AppKit
 /// Borderless, non-activating panel for drawing on or near the menu bar.
 /// Clicking it never steals focus from the app you're in.
 class BarPanel: NSPanel {
-    init(level: NSWindow.Level) {
+    /// `perSpace`: the panel lives on the Space it was shown on, so a Space swipe
+    /// carries it away with that Space's menu bar (like the native icons) instead
+    /// of leaving it drawn over the Space sliding in. The owner shows it again on
+    /// the new Space. Otherwise it's on every Space and stays put.
+    init(level: NSWindow.Level, perSpace: Bool = false) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         self.level = level
         // .fullScreenAuxiliary lets the Left Wing slide down with the menu bar in a
         // full-screen app; LeftWingController hides it whenever the bar is hidden.
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        collectionBehavior = perSpace
+            ? [.moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
+            : [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false

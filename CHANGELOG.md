@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.9: 2026-12-13
+
+### Fixed
+- **The Left Wing flickered when switching into a full-screen app.** It sat on every Space and stayed put during the swipe, drawn over the full-screen app sliding in, then vanished when the switch finished. It now belongs to the Space it's shown on and slides away with that Space's menu bar, like the native icons.
+- **The Left Wing came back late on the desktop** (up to ~0.9 s after the bar): after a Space switch Wingbar now checks for the bar 30 times a second instead of waiting for its 1 s timer.
+
 ## 0.2.8: 2026-12-13
 
 ### Fixed

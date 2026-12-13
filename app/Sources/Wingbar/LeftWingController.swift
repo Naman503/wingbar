@@ -16,12 +16,12 @@ final class LeftWingController {
     /// True while an icon is moved into view; auto-hide waits for it.
     private(set) var isRevealing = false
 
-    private let wingPanel = BarPanel(level: .statusBar)
+    private let wingPanel = BarPanel(level: .statusBar, perSpace: true)
     private let notchPanel = BarPanel(level: .statusBar)
     /// Draws icons macOS leaves undrawn in their own slot right of the notch
     /// (it skips the first slot past the notch when it's too close), so the
     /// right side has no hole.
-    private let gapPanel = BarPanel(level: .statusBar)
+    private let gapPanel = BarPanel(level: .statusBar, perSpace: true)
     private var gapShouldShow = false
     private var gapSignature = ""
     private let overflowPanel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
@@ -123,7 +123,16 @@ final class LeftWingController {
                 self.notchPanel.spaceChanged()
                 self.gapPanel.spaceChanged()
                 self.closeOverflow()
+                // Arriving on a full-screen Space: the bar is hidden there, so drop
+                // the panels at once instead of bringing them over first and fading
+                // them out after (a visible blink).
+                let hiddenHere = MenuBarState.isAutoHiding() || !MenuBarState.statusIconsDrawn()
+                Diag.log("wing.log", "Space changed; bar \(hiddenHere ? "hidden" : "showing") here")
+                // The Left Wing left with the old Space; show it on this one as soon
+                // as this Space's bar is drawn (checked quickly, not on the 1 s tick).
+                self.hideAllPanelsNow()
                 self.tick()
+                self.watchForBarAfterSpaceChange()
                 self.keepPanelsOnActiveSpace()
                 // The swipe animation can still be settling; check again after it.
                 Task {
@@ -312,6 +321,8 @@ final class LeftWingController {
 
     /// The panels that should be showing are on the Space being looked at.
     private func keepPanelsOnActiveSpace() {
+        guard menuBarVisible, MenuBarState.statusIconsDrawn() else { return }
+        if gapShouldShow { gapPanel.showOnActiveSpace() }
         if wingShouldShow, wingPanel.showOnActiveSpace() {
             Diag.log("wing.log", "Left Wing was on another Space; brought back")
         }
@@ -319,7 +330,6 @@ final class LeftWingController {
     }
 
     private func tick() {
-        keepPanelsOnActiveSpace()
         let maxX = MenuBarState.appMenusMaxX()
         // A shown menu bar always has some icon drawn (the clock at least); none
         // drawn means it's hidden, whatever the front app says about full screen.
@@ -339,9 +349,34 @@ final class LeftWingController {
                 rescan()
             }
         }
-        guard maxX != appMenusMaxX || visible != menuBarVisible else { return }
+        guard maxX != appMenusMaxX || visible != menuBarVisible else { return keepPanelsOnActiveSpace() }
         appMenusMaxX = maxX
         setMenuBarVisible(visible)
+        keepPanelsOnActiveSpace()
+    }
+
+    private var spaceWatch: Timer?
+
+    private func watchForBarAfterSpaceChange() {
+        spaceWatch?.invalidate()
+        let until = Date().addingTimeInterval(2)
+        spaceWatch = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, !self.menuBarVisible, Date() < until else { return timer.invalidate() }
+                self.tick()
+            }
+        }
+    }
+
+    /// Hides the Left Wing and its helpers immediately (no fade).
+    private func hideAllPanelsNow() {
+        wingShouldShow = false
+        gapShouldShow = false
+        menuBarVisible = false
+        for panel in [wingPanel, gapPanel] {
+            panel.alphaValue = 0
+            panel.orderOut(nil)
+        }
     }
 
     private func setMenuBarVisible(_ visible: Bool) {
