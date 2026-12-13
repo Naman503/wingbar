@@ -90,6 +90,9 @@ final class ItemImageCache {
         return context.makeImage()
     }
 
+    /// Hash of each picture's pixels, to skip re-saving unchanged ones.
+    private var fingerprints: [String: Int] = [:]
+
     private func capture(_ targets: [MenuBarItem]) async -> Bool {
         guard !targets.isEmpty else { return false }
         guard !capturing else {
@@ -146,6 +149,14 @@ final class ItemImageCache {
             }
             // macOS draws icons it's hiding (under the notch) dimmed; show them at full strength.
             let cropped = Self.undimmed(raw) ?? raw
+            // Live pictures are re-taken every few seconds but rarely change:
+            // skip the redraw, PNG encoding and disk write when they're identical.
+            let fingerprint = (cropped.dataProvider?.data as Data?)?.hashValue
+            if let fingerprint, fingerprints[cacheKey(item.id)] == fingerprint, images[cacheKey(item.id)] != nil {
+                failedAt[item.id] = nil
+                continue
+            }
+            if let fingerprint { fingerprints[cacheKey(item.id)] = fingerprint }
             Diag.log("pictures.log", "\(item.displayName): saved picture \(cropped.width)×\(cropped.height)")
             failedAt[item.id] = nil
             missing.remove(cacheKey(item.id))

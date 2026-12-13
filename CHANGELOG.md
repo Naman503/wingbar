@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.11: 2026-12-13
+
+### Changed
+- **Lighter on CPU.** Live icon pictures are re-taken every few seconds but rarely change; unchanged ones are no longer redrawn, re-encoded or written to disk. Average CPU went from about 1.8% to 0.5% on the developer's Mac; memory stays around 13–16 MB.
+
 ## 0.2.10: 2026-12-13
 
 ### Fixed
