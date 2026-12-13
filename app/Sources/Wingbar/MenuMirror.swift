@@ -6,6 +6,11 @@ import AppKit
 /// real menu item through accessibility, which works while the menu is closed.
 @MainActor
 enum MenuMirror {
+    /// Whether the item has a standard menu (cheap: doesn't build it).
+    static func hasMenu(_ element: AXUIElement) -> Bool {
+        children(of: element).contains { role(of: $0) == kAXMenuRole as String }
+    }
+
     /// nil when the item has no standard menu (popover apps, Control Centre modules).
     static func menu(for element: AXUIElement) -> NSMenu? {
         guard let axMenu = children(of: element).first(where: { role(of: $0) == kAXMenuRole as String }) else { return nil }
@@ -40,6 +45,17 @@ enum MenuMirror {
                 .filter { !$0.isEmpty }.joined(separator: " ")
         }
         let submenu = kids.first { role(of: $0) == kAXMenuRole as String }
+        // A custom row with an on/off switch (e.g. Tailscale's "Connected" toggle):
+        // copy it as a row with a working switch.
+        if submenu == nil, let toggle = kids.first(where: { [kAXButtonRole as String, kAXCheckBoxRole as String].contains(role(of: $0) ?? "")
+                && (value($0, kAXValueAttribute) as NSNumber?) != nil }) {
+            let texts = kids.filter { role(of: $0) == kAXStaticTextRole as String }
+                .compactMap { value($0, kAXValueAttribute) as String? }.filter { !$0.isEmpty }
+            let isOn = (value(toggle, kAXValueAttribute) as NSNumber?)?.intValue == 1
+            let item = NSMenuItem()
+            item.view = SwitchRow(title: texts.first ?? title, subtitle: texts.dropFirst().first, isOn: isOn, enabled: enabled, element: toggle)
+            return item
+        }
         if title.isEmpty {
             return submenu == nil && !enabled ? .separator() : nil
         }
@@ -66,6 +82,52 @@ enum MenuMirror {
             item.representedObject = target // keeps the target alive with the item
         }
         return item
+    }
+
+    /// A menu row with a title, optional subtitle and a switch that presses the
+    /// real control through accessibility.
+    private final class SwitchRow: NSView {
+        private let element: AXUIElement
+        init(title: String, subtitle: String?, isOn: Bool, enabled: Bool, element: AXUIElement) {
+            self.element = element
+            super.init(frame: NSRect(x: 0, y: 0, width: 260, height: subtitle == nil ? 30 : 40))
+            let name = NSTextField(labelWithString: title)
+            name.font = .menuFont(ofSize: 0)
+            let stack = NSStackView(views: [name])
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 0
+            if let subtitle {
+                let sub = NSTextField(labelWithString: subtitle)
+                sub.font = .menuFont(ofSize: NSFont.smallSystemFontSize)
+                sub.textColor = .secondaryLabelColor
+                stack.addArrangedSubview(sub)
+            }
+            let toggle = NSSwitch()
+            toggle.controlSize = .small
+            toggle.state = isOn ? .on : .off
+            toggle.isEnabled = enabled
+            toggle.target = self
+            toggle.action = #selector(flip(_:))
+            for view in [stack, toggle] as [NSView] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(view)
+            }
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+                stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+                toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+                toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
+                stack.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -10),
+            ])
+        }
+        required init?(coder: NSCoder) { nil }
+
+        @objc private func flip(_ sender: NSSwitch) {
+            AXUIElementSetMessagingTimeout(element, 2)
+            AXUIElementPerformAction(element, kAXPressAction as CFString)
+            enclosingMenuItem?.menu?.cancelTracking()
+        }
     }
 
     /// AX encodes menu modifiers as: 1 shift, 2 option, 4 control, 8 = no command.

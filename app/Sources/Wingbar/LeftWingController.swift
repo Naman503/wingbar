@@ -49,6 +49,8 @@ final class LeftWingController {
     /// while the menu bar is still sliding in or a Space is still switching reports
     /// nearly every icon as not drawn; confirming keeps those out of the Left Wing.
     private var unconfirmedHidden = Set<String>()
+    /// Icons that one scan said left the Left Wing; gone once a second scan agrees.
+    private var unconfirmedGone = Set<String>()
     /// Where the Left Wing sits when shown (slide animations start/end here).
     private var wingFrame = NSRect.zero
     /// When the pointer left the slid-down area in a full-screen app. macOS then
@@ -377,7 +379,9 @@ final class LeftWingController {
             }
         }
         guard menuBarVisible else { return }
-        if fromTop > revealedHeight + 4 {
+        // macOS keeps the bar while the pointer lingers up to ~90 pt down (measured),
+        // so only go early once it's clearly past that; otherwise follow the bar.
+        if fromTop > max(revealedHeight + 4, 110) {
             // Leaving the slid-down area: the bar is about to slide away, so go with it
             // (unless a menu is open, which keeps the bar).
             if pointerLeftAt == nil, !isDraggingIcon, !MenuBarState.isMenuOpen() {
@@ -438,18 +442,43 @@ final class LeftWingController {
             scan = result
             let prefs = self.prefs
             let candidates = result.items.filter { $0.placement != .visible && prefs.rule(for: $0.id) != .never }
-            // Icons already in the Left Wing stay; new ones need a second scan to agree.
+            // One scan can be wrong (taken mid-slide, mid-Space-switch, or while
+            // an icon's width changes), so the Left Wing only changes when two
+            // scans ~0.35 s apart agree: new icons wait to be confirmed, and icons
+            // that seem to have left stay until confirmed gone (or their app quit).
             let known = Set(hiddenItems.map(\.id)).union(unconfirmedHidden)
             let confirmed = candidates.filter { firstScan || known.contains($0.id) }
             let fresh = candidates.filter { !(firstScan || known.contains($0.id)) }
+            let candidateIDs = Set(candidates.map(\.id))
+            let leaving = hiddenItems.filter { item in
+                !candidateIDs.contains(item.id) && !unconfirmedGone.contains(item.id)
+                    && NSRunningApplication(processIdentifier: item.pid) != nil
+                    && result.items.contains { $0.id == item.id } // still on the bar at all
+            }
+            // Keep the leaving ones for now, with their latest position.
+            let kept = leaving.map { old in result.items.first { $0.id == old.id } ?? old }
             unconfirmedHidden = Set(fresh.map(\.id))
-            hiddenItems = confirmed
-            if !fresh.isEmpty { rescan(after: .milliseconds(350)) }
+            unconfirmedGone = Set(leaving.map(\.id))
+            hiddenItems = firstScan ? confirmed : Self.merged(confirmed, kept, previous: hiddenItems)
+            if !fresh.isEmpty || !leaving.isEmpty { rescan(after: .milliseconds(350)) }
             reconcileLayout(with: result)
             await images.refresh(hiddenItems, prefs: prefs)
             rebuild()
             setUpNotchPanel()
         }
+    }
+
+    /// `confirmed` plus `kept`, in the previous order where they were already shown
+    /// (so nothing swaps places on a single scan).
+    private static func merged(_ confirmed: [MenuBarItem], _ kept: [MenuBarItem], previous: [MenuBarItem]) -> [MenuBarItem] {
+        let all = confirmed + kept
+        let previousIndex = Dictionary(previous.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return all.enumerated().sorted { a, b in
+            switch (previousIndex[a.element.id], previousIndex[b.element.id]) {
+            case let (x?, y?): x < y
+            default: a.offset < b.offset
+            }
+        }.map(\.element)
     }
 
     private func restartImageTimer() {
@@ -630,12 +659,14 @@ final class LeftWingController {
         let signature = "\(frame)|\(prefs.background)|\(scaleFactor)|" + layout.slots.map { slot in
             switch slot.kind {
             case .overflow: "‹\(slot.x)"
-            case let .entry(.item(id)): "\(id)@\(slot.x)/\(item(id).flatMap(displayImage).map { "\(ObjectIdentifier($0).hashValue)" } ?? "-")"
+            case let .entry(.item(id)): "\(id)@\(slot.x)/\(slot.width)"
             case let .entry(.group(id)): "g\(id)@\(slot.x)"
             }
         }.joined(separator: ",")
         wingFrame = frame
         if signature == wingSignature, wingPanel.contentView != nil {
+            // Same icons in the same places: only swap pictures (live counters etc.).
+            refreshImagesInPlace()
             showWing(on: screen)
             return
         }
@@ -671,7 +702,7 @@ final class LeftWingController {
                 }
                 button.onRightClick = { [weak self] b, event in
                     guard let self, let current = self.item(id) else { return }
-                    self.showContextMenu(for: current, event: event, in: b)
+                    self.secondaryClick(current, event: event, in: b)
                 }
                 button.onCommandDrop = { [weak self] _, point in self?.commandDropped(id, at: point) }
                 button.onDragStateChange = { [weak self] dragging in self?.isDraggingIcon = dragging }
@@ -719,7 +750,7 @@ final class LeftWingController {
         }
         guard appearing else { return }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.25
+            context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             wingPanel.animator().alphaValue = wingAlpha
         }
@@ -740,7 +771,7 @@ final class LeftWingController {
         }
         button.onRightClick = { [weak self] b, event in
             guard let self, let current = self.item(id) else { return }
-            self.showContextMenu(for: current, event: event, in: b)
+            self.secondaryClick(current, event: event, in: b)
         }
         button.onCommandDrop = { [weak self] _, point in self?.commandDropped(id, at: point) }
         button.onDragStateChange = { [weak self] dragging in self?.isDraggingIcon = dragging }
@@ -751,9 +782,7 @@ final class LeftWingController {
         let items = inPlaceItems.sorted { $0.frame.minX < $1.frame.minX }
         guard let first = items.first, let last = items.last else { return hideGap() }
         let frame = NSRect(x: first.frame.minX, y: bar.minY, width: last.frame.maxX - first.frame.minX, height: bar.height)
-        let signature = "\(frame)|\(scaleFactor)|" + items.map { item in
-            "\(item.id)@\(item.frame.minX)/\(displayImage(for: item).map { "\(ObjectIdentifier($0).hashValue)" } ?? "-")"
-        }.joined(separator: ",")
+        let signature = "\(frame)|\(scaleFactor)|" + items.map { "\($0.id)@\($0.frame.minX)/\($0.frame.width)" }.joined(separator: ",")
         if signature != gapSignature || gapPanel.contentView == nil {
             gapSignature = signature
             let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -772,7 +801,7 @@ final class LeftWingController {
         gapPanel.showOnActiveSpace()
         guard appearing else { return }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.25
+            context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             gapPanel.animator().alphaValue = 1
         }
@@ -831,7 +860,8 @@ final class LeftWingController {
     }
 
     private func refreshImagesInPlace() {
-        for case let button as WingButton in wingPanel.contentView?.subviews ?? [] {
+        let buttons = (wingPanel.contentView?.subviews ?? []) + (gapPanel.contentView?.subviews ?? [])
+        for case let button as WingButton in buttons {
             guard let id = button.identifier?.rawValue, let item = item(id) else { continue }
             button.image = displayImage(for: item)
         }
@@ -988,26 +1018,52 @@ final class LeftWingController {
 
     // MARK: - Opening items
 
+    /// Opens the app's real menu or panel, as a click on its real icon would, so
+    /// every row, icon and control is there. Menus open at the real icon (by the
+    /// notch); panels and popovers are moved under the Left Wing icon.
     private func activate(_ item: MenuBarItem, from view: NSView) {
         defer { (view as? WingButton)?.isHighlighted = false }
         guard let element = scan.element(for: item) else { return }
-        if !prefs.needsDirectClick.contains(item.id), let menu = MenuMirror.menu(for: element) {
-            // Native copy of the item's menu, right under its icon.
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 2), in: view)
-            closeOverflow()
-            return
-        }
         let anchor = screenRect(of: view)
         closeOverflow()
-        guard !prefs.needsDirectClick.contains(item.id) else { return reveal(item, under: anchor) }
+        guard !prefs.needsDirectClick.contains(item.id) else { return openFallback(item, element: element, from: view, anchor: anchor) }
         let before = Self.windowIDs(of: item.pid)
-        MenuBarScanner.press(element)
+        // Pressing a status item that opens a menu doesn't return until the menu
+        // closes, so press off the main thread.
+        let target = UncheckedSendable(element)
+        Thread.detachNewThread { _ = MenuBarScanner.pressOffMain(target.value) }
         Task {
-            // The popup opens where the real icon is; bring it under the Left Wing icon.
             if await !PopupPlacer.placeNewWindow(of: item.pid, baseline: before, under: anchor) {
-                // The app ignored the press: remember, and show the real icon instead.
+                // The app ignored the press: remember, and try another way.
                 store.prefs.needsDirectClick.insert(item.id)
-                reveal(item, under: anchor)
+                openFallback(item, element: element, from: view, anchor: anchor)
+            }
+        }
+    }
+
+    /// For apps that ignore a press: a copy of their menu under the icon if they
+    /// have one, else show the real icon and click it.
+    private func openFallback(_ item: MenuBarItem, element: AXUIElement, from view: NSView, anchor: NSRect) {
+        if view.window != nil, let menu = MenuMirror.menu(for: element) {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 2 : -2), in: view)
+            return
+        }
+        reveal(item, under: anchor)
+    }
+
+    /// Right-click / two-finger tap: what the real icon does (its menu, or the
+    /// app's own right-click menu, e.g. Quit). ⌥ + right-click shows Wingbar's options.
+    private func secondaryClick(_ item: MenuBarItem, event: NSEvent, in view: NSView) {
+        if event.modifierFlags.contains(.option) { return showContextMenu(for: item, event: event, in: view) }
+        if let element = scan.element(for: item), MenuMirror.hasMenu(element), !prefs.needsDirectClick.contains(item.id) {
+            return activate(item, from: view)
+        }
+        guard let window = item.windowID, !autoHiding || menuBarVisible else { return showContextMenu(for: item, event: event, in: view) }
+        closeOverflow()
+        Task {
+            if await !mover.rightClick(window: window, pid: item.pid) {
+                // The app's own right-click menu can't be reached from here.
+                showContextMenu(for: item, event: event, in: view, appFirst: true)
             }
         }
     }
@@ -1143,11 +1199,27 @@ final class LeftWingController {
 
     // MARK: - Context menu
 
-    private func showContextMenu(for item: MenuBarItem, event: NSEvent, in view: NSView) {
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem.sectionHeader(title: item.displayName))
-        menu.addItem(ClosureMenuItem("Open") { [weak self] in self?.activate(item, from: view) })
-        menu.addItem(.separator())
+    /// `appFirst`: the app's own right-click menu couldn't be reached (its icon is
+    /// under the notch and it ignores synthetic clicks), so lead with what that
+    /// menu is for (Open, Quit) and tuck Wingbar's options into a submenu.
+    private func showContextMenu(for item: MenuBarItem, event: NSEvent, in view: NSView, appFirst: Bool = false) {
+        let outer = NSMenu()
+        outer.addItem(NSMenuItem.sectionHeader(title: item.displayName))
+        outer.addItem(ClosureMenuItem("Open") { [weak self] in self?.activate(item, from: view) })
+        let menu: NSMenu
+        if appFirst {
+            if let app = NSRunningApplication(processIdentifier: item.pid), app.processIdentifier != getpid() {
+                outer.addItem(ClosureMenuItem("Quit \(app.localizedName ?? item.appName)") { app.terminate() })
+            }
+            outer.addItem(.separator())
+            menu = NSMenu()
+            let wingbar = NSMenuItem(title: "Wingbar", action: nil, keyEquivalent: "")
+            wingbar.submenu = menu
+            outer.addItem(wingbar)
+        } else {
+            outer.addItem(.separator())
+            menu = outer
+        }
 
         let rule = prefs.rule(for: item.id)
         for option in ItemRule.allCases {
@@ -1193,7 +1265,7 @@ final class LeftWingController {
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem("Wingbar Settings…") { [weak self] in self?.openSettings?() })
         // popUp works from a non-activating panel in a background app; popUpContextMenu doesn't.
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 2 : -2), in: view)
+        outer.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 2 : -2), in: view)
     }
 
     private func promptNewGroup(with item: MenuBarItem) {

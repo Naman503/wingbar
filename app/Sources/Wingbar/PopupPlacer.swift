@@ -15,7 +15,8 @@ enum PopupPlacer {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if let window = newWindow(of: pid, baseline: baseline) {
-                move(window, of: pid, under: anchor)
+                // Menus can't be moved by other apps; they open at the real icon.
+                if !window.isMenu { move(window.frame, of: pid, under: anchor) }
                 return true
             }
             try? await Task.sleep(for: .milliseconds(40))
@@ -24,16 +25,18 @@ enum PopupPlacer {
     }
 
     /// The largest on-screen window of `pid` not in `baseline` (window-list coordinates).
-    private static func newWindow(of pid: pid_t, baseline: Set<Int>) -> CGRect? {
+    private static func newWindow(of pid: pid_t, baseline: Set<Int>) -> (frame: CGRect, isMenu: Bool)? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return list.compactMap { w -> CGRect? in
+        let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return list.compactMap { w -> (frame: CGRect, isMenu: Bool)? in
             guard (w[kCGWindowOwnerPID as String] as? Int32) == pid,
                   let id = w[kCGWindowNumber as String] as? Int, !baseline.contains(id),
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat],
                   let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
                   width > 40, height > 30 else { return nil }
-            return CGRect(x: x, y: y, width: width, height: height)
-        }.max { $0.width * $0.height < $1.width * $1.height }
+            let layer = w[kCGWindowLayer as String] as? Int ?? 0
+            return (CGRect(x: x, y: y, width: width, height: height), layer >= menuLevel && layer < menuLevel + 10)
+        }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
     }
 
     private static func move(_ frame: CGRect, of pid: pid_t, under anchor: NSRect) {

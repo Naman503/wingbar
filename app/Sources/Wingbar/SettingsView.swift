@@ -389,7 +389,7 @@ private struct GroupsSection: View {
     var body: some View {
         Section {
             if store.prefs.groups.isEmpty {
-                Text("Group icons to give them one spot in the Left Wing. Use the folder button on any row, or right-click an icon in the Left Wing.")
+                Text("Group icons to give them one spot in the Left Wing. Use the folder button on any row, or ⌥ + right-click an icon in the Left Wing.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach($store.prefs.groups) { $group in

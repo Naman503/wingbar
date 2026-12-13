@@ -187,10 +187,24 @@ enum MenuBarScanner {
     /// status menu, even hidden ones; Control Centre modules and apps with custom
     /// click handlers ignore it (they need a reveal + real click, Phase 2).
     @discardableResult
+    /// `press` for use off the main actor (it blocks while the app's menu is open).
+    nonisolated static func pressOffMain(_ element: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(element, 30)
+        let error = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        return error == .success || error == .cannotComplete
+    }
+
     static func press(_ element: AXUIElement) -> Bool {
         AXUIElementSetMessagingTimeout(element, 2)
         let error = AXUIElementPerformAction(element, kAXPressAction as CFString)
         // -25204 (cannot complete) often still opens the menu; treat it as sent.
         return error == .success || error == .cannotComplete
     }
+}
+
+/// Carries a value that's safe to use on another thread but isn't marked
+/// Sendable (AXUIElement calls are thread-safe).
+struct UncheckedSendable<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
 }

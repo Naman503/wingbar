@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.2.6: 2026-12-13
+
+### Changed
+- **Clicking a Left Wing icon opens the app's real menu**, identical to the right side: custom rows (players, switches, sliders), item icons and all. Menus open at the real icon by the notch; panels and popovers still move under the Left Wing icon. A copy of the menu is only used for apps that ignore the click.
+- **Right-click / two-finger tap does what it does on the real icon.** Wingbar's own options moved to ⌥ + right-click. When an app's right-click menu can't be reached (its icon is under the notch and it ignores synthetic clicks, e.g. Cloudflare WARP), the menu offers Open and **Quit <app>**, with Wingbar's options in a submenu.
+- The Left Wing fades in faster (0.18 s).
+
+### Fixed
+- **Grayed-out icons.** macOS draws icons it's hiding at about 35% opacity; pictures are now restored to full strength.
+- **The Left Wing blinking out and back in full screen** when the pointer lingered just below the bar: it now stays as long as macOS keeps the bar (measured: up to ~90 pt down).
+- **The Left Wing emptying or icons swapping for a moment.** Icons now also need a second scan to agree before they leave, and keep their order while shown; live picture updates no longer rebuild the Left Wing.
+- Copied menus keep on/off switch rows (e.g. Tailscale's "Connected").
+
 ## 0.2.5: 2026-12-13
 
 ### Added

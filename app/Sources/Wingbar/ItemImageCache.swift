@@ -71,6 +71,25 @@ final class ItemImageCache {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
+    /// Icons macOS isn't showing come back at ~35% opacity. If even the most
+    /// opaque pixel is that faint, scale opacity back up (premultiplied, so
+    /// colours stay the same). nil when the picture isn't dimmed.
+    static func undimmed(_ image: CGImage) -> CGImage? {
+        let width = image.width, height = image.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        var maxAlpha: UInt8 = 0
+        for i in stride(from: 3, to: width * height * 4, by: 4) where pixels[i] > maxAlpha { maxAlpha = pixels[i] }
+        guard maxAlpha > 20, maxAlpha < 160 else { return nil }
+        let factor = 255 / Double(maxAlpha)
+        for i in 0..<(width * height * 4) { pixels[i] = UInt8(min(255, Double(pixels[i]) * factor)) }
+        return context.makeImage()
+    }
+
     private func capture(_ targets: [MenuBarItem]) async -> Bool {
         guard !targets.isEmpty else { return false }
         guard !capturing else {
@@ -119,12 +138,14 @@ final class ItemImageCache {
                 failedAt[item.id] = Date()
                 continue
             }
-            guard let cropped = Self.crop(cg, windowWidth: window.frame.width, iconWidth: item.frame.width, scale: scale),
-                  !Self.isBlank(cropped) else {
+            guard let raw = Self.crop(cg, windowWidth: window.frame.width, iconWidth: item.frame.width, scale: scale),
+                  !Self.isBlank(raw) else {
                 Diag.log("pictures.log", "\(item.displayName): captured \(cg.width)×\(cg.height) but it's empty (\(item.placement.rawValue), window \(Int(window.frame.minX)),\(Int(window.frame.width)) on screen: \(window.isOnScreen))")
                 failedAt[item.id] = Date()
                 continue
             }
+            // macOS draws icons it's hiding (under the notch) dimmed; show them at full strength.
+            let cropped = Self.undimmed(raw) ?? raw
             Diag.log("pictures.log", "\(item.displayName): saved picture \(cropped.width)×\(cropped.height)")
             failedAt[item.id] = nil
             missing.remove(cacheKey(item.id))

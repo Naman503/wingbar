@@ -122,6 +122,31 @@ final class MoveEngine {
         return false
     }
 
+    /// Sends a right-click (two-finger tap) straight to the app that owns the
+    /// status item, without moving it or the pointer: apps open their secondary
+    /// menu (e.g. Quit) from it. True if the app opened a window or menu.
+    func rightClick(window: CGWindowID, pid: pid_t) async -> Bool {
+        guard let frame = Self.bounds(of: window) else { return false }
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        Self.log("right-click \(window) (pid \(pid)) at \(point), to app")
+        let before = Self.windowIDs(of: pid)
+        for type in [CGEventType.rightMouseDown, .rightMouseUp] {
+            guard let event = CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: point, mouseButton: .right) else { continue }
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window))
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window))
+            event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
+            event.postToPid(pid)
+            Self.lastEventTime = Date()
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(50))
+            if !Self.windowIDs(of: pid).subtracting(before).isEmpty || MenuBarState.isMenuOpen() { return true }
+        }
+        return false
+    }
+
     // MARK: - Events
 
     private func mouseEvent(_ type: CGEventType, at point: CGPoint, window: CGWindowID, pid: pid_t, flags: CGEventFlags, isMove: Bool) -> CGEvent? {
