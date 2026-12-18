@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.14: 2026-12-18
+
+### Fixed
+- **The Left Wing (and the icon after the notch) disappeared from the desktop for good.** Revealing the bar in a full-screen app and moving the pointer away marks "pointer left the bar"; switching to the desktop before it cleared carried that over, keeping the Left Wing hidden. It now only applies in full screen and is cleared when leaving it.
+- **Coming back from full screen could leave the Left Wing invisible.** It was made visible while Wingbar still considered itself in full screen. The order is fixed, and a Left Wing marked shown but invisible is now put back.
+
 ## 0.2.13: 2026-12-14
 
 ### Added

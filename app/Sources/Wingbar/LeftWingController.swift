@@ -175,6 +175,10 @@ final class LeftWingController {
                 // them out after (a visible blink).
                 let hiddenHere = MenuBarState.isAutoHiding() || !MenuBarState.statusIconsDrawn()
                 Diag.log("wing.log", "Space changed; bar \(hiddenHere ? "hidden" : "showing") here")
+                // Pick the right Left Wing (desktop or full screen) first: un-dimming
+                // below reads it, and un-dimming while still marked full screen left
+                // the desktop Left Wing invisible for good.
+                self.setAutoHiding(hiddenHere)
                 if hiddenHere {
                     // On a full-screen Space: keep the desktop Left Wing ready but
                     // invisible, so it isn't sitting there during the swipe back.
@@ -184,8 +188,6 @@ final class LeftWingController {
                     // are drawn (it's already drawn, so all at once, no fade).
                     self.undimDesktopPanelsWhenBarDrawn()
                 }
-                // Pick the right Left Wing (desktop or full screen).
-                self.setAutoHiding(hiddenHere)
                 // The desktop Left Wing is on every desktop and never on full-screen
                 // Spaces, so macOS carries it through swipes by itself. Only the
                 // full-screen copy needs hiding, at once, when the Space changes.
@@ -389,6 +391,9 @@ final class LeftWingController {
     private func setAutoHiding(_ hiding: Bool) {
         guard hiding != autoHiding else { return }
         autoHiding = hiding
+        // "Pointer left the revealed bar" only means something in full screen;
+        // carried over to a desktop it kept the Left Wing hidden there for good.
+        pointerLeftAt = nil
         wingShouldShow = wingPanel.isVisible
         gapShouldShow = gapPanel.isVisible
         updateRevealWatch()
@@ -541,7 +546,10 @@ final class LeftWingController {
     }
 
     private func checkReveal() {
-        guard autoHiding, let screen = NSScreen.screens.first else { return stopRevealTimer() }
+        guard autoHiding, let screen = NSScreen.screens.first else {
+            pointerLeftAt = nil
+            return stopRevealTimer()
+        }
         let drawn = MenuBarState.statusIconsDrawn()
         if drawn && !menuBarVisible {
             pointerLeftAt = nil
@@ -781,11 +789,11 @@ final class LeftWingController {
         guard let notch = scan.notch ?? MenuBarScanner.currentNotch(),
               let screen = NSScreen.screens.first(where: { $0.frame == notch.screenFrame }),
               let bar = sections.icon.button?.window?.frame,
-              prefs.leftWingEnabled, menuBarVisible, pointerLeftAt == nil, let menusMaxX = appMenusMaxX else {
+              prefs.leftWingEnabled, menuBarVisible, !(autoHiding && pointerLeftAt != nil), let menusMaxX = appMenusMaxX else {
             hideWing()
             hideGap()
             overflowKinds = entries.map(\.kind)
-            let why = !prefs.leftWingEnabled ? "turned off" : !menuBarVisible || pointerLeftAt != nil ? "menu bar hidden"
+            let why = !prefs.leftWingEnabled ? "turned off" : !menuBarVisible || (autoHiding && pointerLeftAt != nil) ? "menu bar hidden"
                 : appMenusMaxX == nil ? "can't read the front app's menus" : "no notched screen"
             logWing("hidden (\(why)); \(describe(entries.map(\.kind)))")
             return
@@ -902,7 +910,14 @@ final class LeftWingController {
             wingPanel.alphaValue = 0
             wingPanel.setFrame(wingFrame, display: false)
         }
-        guard appearing else { return }
+        guard appearing else {
+            // Marked shown but left invisible (never expected): put it back.
+            if wingPanel.alphaValue < 0.01, wingAlpha > 0, !(wingPanel === desktopWing && desktopDimmed) {
+                Diag.log("wing.log", "Left Wing was shown but invisible; made visible")
+                wingPanel.alphaValue = wingAlpha
+            }
+            return
+        }
         // Moving a panel between Spaces only when it's being shown: moving it
         // from the periodic check fired mid-swipe and redrew it piece by piece.
         if wingPanel.showOnActiveSpace() {
