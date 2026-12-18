@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.16: 2026-12-18
+
+### Fixed
+- **No Left Wing in a second full-screen app.** A window shown over a full-screen app stays tied to that app's Space, so over any other full-screen app the Left Wing was drawn out of sight. The full-screen copy is now a fresh window on each Space change.
+- **The icon after the notch went missing** when it sat a few points further right (Tailscale at 1026.5 pt; Wingbar only looked up to 1026). It also fills the slot for any icon macOS leaves undrawn there, and restores the copy if it's marked shown but invisible.
+
 ## 0.2.15: 2026-12-18
 
 ### Changed

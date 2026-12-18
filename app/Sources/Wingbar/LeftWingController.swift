@@ -20,14 +20,14 @@ final class LeftWingController {
     /// drawn, when you swipe back, exactly like the native icons) and one for
     /// revealing the bar in a full-screen app. `wingPanel` is the one in use.
     private let desktopWing = BarPanel(level: .statusBar, desktopsOnly: true)
-    private let fullScreenWing = BarPanel(level: .statusBar)
+    private var fullScreenWing = BarPanel(level: .statusBar)
     private var wingPanel: BarPanel { autoHiding ? fullScreenWing : desktopWing }
     private let notchPanel = BarPanel(level: .statusBar)
     /// Draws icons macOS leaves undrawn in their own slot right of the notch
     /// (it skips the first slot past the notch when it's too close), so the
     /// right side has no hole.
     private let desktopGap = BarPanel(level: .statusBar, desktopsOnly: true)
-    private let fullScreenGap = BarPanel(level: .statusBar)
+    private var fullScreenGap = BarPanel(level: .statusBar)
     private var gapPanel: BarPanel { autoHiding ? fullScreenGap : desktopGap }
     private var gapShouldShow = false
     private var signatures: [ObjectIdentifier: String] = [:]
@@ -519,12 +519,19 @@ final class LeftWingController {
         }
     }
 
-    /// Hides the full-screen Left Wing and gap copy immediately (no fade).
+    /// Hides the full-screen Left Wing and gap copy immediately (no fade), and
+    /// replaces them with fresh windows: a window shown over a full-screen app
+    /// stays tied to that app's Space, so over any other full-screen app it was
+    /// drawn where you couldn't see it. A fresh one joins the Space it's first
+    /// shown on.
     private func hideFullScreenPanelsNow() {
         for panel in [fullScreenWing, fullScreenGap] {
             panel.alphaValue = 0
             panel.orderOut(nil)
+            signatures[ObjectIdentifier(panel)] = nil
         }
+        fullScreenWing = BarPanel(level: .statusBar)
+        fullScreenGap = BarPanel(level: .statusBar)
         if autoHiding { wingShouldShow = false; gapShouldShow = false }
     }
 
@@ -783,11 +790,28 @@ final class LeftWingController {
         let slot = scan.items.filter { item in
             item.windowID != nil && item.placement != .parked && prefs.group(containing: item.id) == nil
                 && prefs.rule(for: item.id) != .never
-                && item.frame.minX >= span.upperBound && item.frame.minX <= span.upperBound + 16
+                && item.frame.minX >= span.upperBound && item.frame.minX <= span.upperBound + 32
                 && item.frame.maxX <= notch.screenFrame.maxX
         }.min { $0.frame.minX < $1.frame.minX }
-        guard let slot, slot.placement != .visible || slot.id == gapItemID else { return [] }
+        guard let slot else { return [] }
+        // Fill it for a hidden icon, for the icon already being filled in, or for
+        // any icon macOS leaves undrawn there while the bar itself is drawn.
+        guard slot.placement != .visible || slot.id == gapItemID || Self.isUndrawn(slot) else { return [] }
         return [slot]
+    }
+
+    /// The bar is drawn but this icon's window isn't.
+    private static func isUndrawn(_ item: MenuBarItem) -> Bool {
+        guard let id = item.windowID else { return false }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let level = Int(CGWindowLevelForKey(.statusWindow))
+        let own = getpid()
+        var barDrawn = false
+        for w in list where (w[kCGWindowLayer as String] as? Int) == level && (w[kCGWindowOwnerPID as String] as? Int32) != own {
+            if (w[kCGWindowNumber as String] as? UInt32) == id { return false }
+            if let b = w[kCGWindowBounds as String] as? [String: CGFloat], b["Y"] == 0 { barDrawn = true }
+        }
+        return barDrawn
     }
 
     private func entries() -> [WingEntry] {
@@ -1026,7 +1050,11 @@ final class LeftWingController {
         }
         let appearing = !gapShouldShow || !gapPanel.isVisible
         gapShouldShow = true
-        guard appearing else { return }
+        guard appearing else {
+            // Marked shown but left invisible (never expected): put it back.
+            if gapPanel.alphaValue < 0.01, !(gapPanel === desktopGap && desktopDimmed) { gapPanel.alphaValue = 1 }
+            return
+        }
         if gapPanel.screen != screen { gapPanel.orderOut(nil) }
         gapPanel.setFrame(frame, display: false)
         // Fade only together with the bar (revealed in full screen), like the Left Wing.
