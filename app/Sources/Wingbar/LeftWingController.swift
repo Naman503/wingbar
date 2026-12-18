@@ -223,6 +223,18 @@ final class LeftWingController {
             }
         }.store(in: &cancellables)
 
+        for (name, pause) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false),
+                              (NSWorkspace.sessionDidResignActiveNotification, true), (NSWorkspace.sessionDidBecomeActiveNotification, false)] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setPaused(pause) }
+            }
+        }
+        // Screen locked: nothing to show until it's unlocked.
+        for (name, pause) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+            DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setPaused(pause) }
+            }
+        }
         // Cheap checks every second: app menu width and menu bar visibility.
         tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -251,13 +263,45 @@ final class LeftWingController {
     private var pointerOnBar = false
 
     /// Full item scan; items appear, disappear and move as apps launch and quit.
+    /// Scans in a row that found the bar unchanged; after a few, scans slow down
+    /// (any change, or an app launching, quitting or activating, brings them back).
+    private var quietScans = 0
+    private var lastScanSignature = ""
+    /// Display asleep or user switched away: nothing to watch.
+    private var paused = false
+
     private func restartScanTimer() {
         scanTimer?.invalidate()
-        scanTimer = Timer.scheduledTimer(withTimeInterval: max(prefs.scanInterval, 1), repeats: true) { [weak self] _ in
+        guard !paused else { return }
+        let base = max(prefs.scanInterval, 1)
+        let interval = quietScans >= 4 ? base * 2 : base
+        scanTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.isRevealing else { return }
-                self.rescan()
+                guard let self else { return }
+                if !self.isRevealing { self.rescan() }
+                self.restartScanTimer()
             }
+        }
+        scanTimer?.tolerance = interval * 0.2
+    }
+
+    /// Stops all polling while the displays sleep or the session is inactive.
+    private func setPaused(_ pause: Bool) {
+        guard pause != paused else { return }
+        paused = pause
+        if pause {
+            tickTimer?.invalidate()
+            scanTimer?.invalidate()
+            stopRevealTimer()
+        } else {
+            tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            tickTimer?.tolerance = 0.25
+            quietScans = 0
+            restartScanTimer()
+            tick()
+            rescan()
         }
     }
 
@@ -592,6 +636,11 @@ final class LeftWingController {
             let firstScan = appliedGeneration == 0
             appliedGeneration = generation
             scan = result
+            let signature = result.items.map { "\($0.id)@\(Int($0.frame.minX))/\(Int($0.frame.width))/\($0.placement)" }.joined(separator: ",")
+            if signature == lastScanSignature { quietScans += 1 } else {
+                lastScanSignature = signature
+                if quietScans >= 4 { quietScans = 0; restartScanTimer() } else { quietScans = 0 }
+            }
             let prefs = self.prefs
             let candidates = result.items.filter { $0.placement != .visible && prefs.rule(for: $0.id) != .never }
             // One scan can be wrong (taken mid-slide, mid-Space-switch, or while

@@ -59,11 +59,17 @@ final class SectionController {
 
     /// Window IDs of Wingbar's own items, so scans can skip them. Found by frame:
     /// AppKit's windowNumber for a status item isn't its window-list ID.
+    /// Cached by the items' frames: looking them up reads the whole window list,
+    /// and they rarely move.
     var ownWindowIDs: Set<UInt32> {
-        Set([icon, hiddenDivider, alwaysHiddenDivider].compactMap { item in
-            item?.button?.window.flatMap { MoveEngine.windowID(matching: $0.frame) }
-        })
+        let frames = [icon, hiddenDivider, alwaysHiddenDivider].compactMap { $0?.button?.window?.frame }
+        if frames == ownIDsFrames, let cached = ownIDsCache { return cached }
+        let ids = Set(frames.compactMap { MoveEngine.windowID(matching: $0) })
+        if ids.count == frames.count { ownIDsFrames = frames; ownIDsCache = ids }
+        return ids
     }
+    private var ownIDsFrames: [NSRect] = []
+    private var ownIDsCache: Set<UInt32>?
 
     func toggle(includingAlwaysHidden: Bool) {
         state.toggle(includingAlwaysHidden: includingAlwaysHidden && alwaysHiddenDivider != nil)

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.15: 2026-12-18
+
+### Changed
+- **Lighter in the background.** Full scans slow from every 2.5 s to every 5 s once the bar has stayed the same for a few scans (any change, launch, quit or app switch brings them back). Everything pauses while the displays sleep, the screen is locked or you switch users. Wingbar's own window IDs are cached instead of re-read from the whole window list on every scan. Average CPU about 0.5%, memory about 14 MB.
+
 ## 0.2.14: 2026-12-18
 
 ### Fixed
