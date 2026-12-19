@@ -65,9 +65,13 @@ enum WindowServerEvents {
         guard let request else { return }
         let own = getpid()
         let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        // Only windows that really are part of the bar: at the top, bar height.
+        // Other apps put overlays at this level too (Earshot's reading bar), and
+        // those showing must not count as the menu bar appearing.
         let ids = list.compactMap { w -> UInt32? in
             guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
                   let layer = w[kCGWindowLayer as String] as? Int, layer == 24 || layer == 25,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], b["Y"] == 0, (b["Height"] ?? 99) < 60,
                   let id = w[kCGWindowNumber as String] as? Int else { return nil }
             return UInt32(id)
         }.sorted()

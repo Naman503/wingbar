@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.1: 2026-12-19
+
+### Fixed
+- **The Left Wing flashed in full screen when Earshot started reading aloud.** Wingbar 0.3.0 watched every window at menu bar level, and took one of them showing (another app's icon or overlay changing) as the menu bar appearing. It now watches only windows that really are part of the bar, and shows the Left Wing only once the bar is actually drawn (~12 ms after the signal).
+
 ## 0.3.0: 2026-12-19
 
 ### Changed

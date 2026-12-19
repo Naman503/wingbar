@@ -531,10 +531,17 @@ final class LeftWingController {
             // Space. Show the Left Wing with it (it slides along with this Space).
             swipeUntil = Date().addingTimeInterval(2)
         }
-        setMenuBarVisible(true)
-        // Trust the event, but make sure the bar really is there a moment later.
-        barCheck = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.confirmBar() }
+        // The bar is drawn ~12 ms after this signal; show the Left Wing once it
+        // is, so a window that isn't the bar can never bring it up.
+        var tries = 0
+        confirmBar()
+        guard !menuBarVisible else { return }
+        barCheck = Timer.scheduledTimer(withTimeInterval: 1.0 / 240, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                tries += 1
+                guard let self, !self.menuBarVisible, tries <= 40 else { return timer.invalidate() }
+                self.confirmBar()
+            }
         }
     }
 
@@ -592,6 +599,11 @@ final class LeftWingController {
 
     private func setMenuBarVisible(_ visible: Bool) {
         let appeared = visible && !menuBarVisible
+        if autoHiding, visible != menuBarVisible, let screen = NSScreen.screens.first {
+            let fromTop = Int(screen.frame.maxY - NSEvent.mouseLocation.y)
+            Diag.log("wing.log", visible ? "full screen: bar shown (pointer \(fromTop) pt from top; drawn: \(MenuBarState.drawnStatusWindows()))"
+                                         : "full screen: bar hidden (pointer \(fromTop) pt from top)")
+        }
         menuBarVisible = visible
         if appeared && autoHiding {
             pointerLeftAt = nil

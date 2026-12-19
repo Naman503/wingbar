@@ -63,8 +63,22 @@ enum MenuBarState {
             guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
                   (w[kCGWindowLayer as String] as? Int) == statusLevel,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
-            return b["Y"] == 0 && (b["Height"] ?? 0) < 60 && (b["Height"] ?? 0) >= 20
+            // A status icon: at the very top, bar height, icon width (overlays other
+            // apps put at this level, like a reading bar, are wider).
+            return b["Y"] == 0 && (b["Height"] ?? 0) < 60 && (b["Height"] ?? 0) >= 20 && (b["Width"] ?? 0) <= 400
         }
+    }
+
+    /// The windows that make `statusIconsDrawn()` true, for the log.
+    static func drawnStatusWindows() -> String {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let level = Int(CGWindowLevelForKey(.statusWindow)), own = getpid()
+        return list.compactMap { w -> String? in
+            guard (w[kCGWindowOwnerPID as String] as? Int32) != own, (w[kCGWindowLayer as String] as? Int) == level,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], b["Y"] == 0,
+                  (b["Height"] ?? 0) < 60, (b["Height"] ?? 0) >= 20, (b["Width"] ?? 0) <= 400 else { return nil }
+            return "\(w[kCGWindowOwnerName as String] as? String ?? "?") \(Int(b["Width"] ?? 0))×\(Int(b["Height"] ?? 0)) at x \(Int(b["X"] ?? 0))"
+        }.prefix(4).joined(separator: ", ")
     }
 
     /// Whether a menu is open anywhere (a menu bar menu or a status item's menu):
