@@ -77,6 +77,16 @@ final class WingButton: NSView {
     /// Called when a ⌘-drag starts and ends, so the Left Wing stays up meanwhile.
     var onDragStateChange: ((Bool) -> Void)?
     private var dragStart: NSPoint?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // Drawn into its own layer and redrawn only when asked, so the window
+        // server composites it as is during Space swipes (no half-drawn frames).
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
     /// A copy of the icon that follows the pointer anywhere along the bar (the
     /// Left Wing panel itself ends at the notch).
     private var ghost: NSPanel?

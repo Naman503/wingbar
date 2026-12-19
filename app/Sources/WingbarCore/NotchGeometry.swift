@@ -38,6 +38,8 @@ public struct NotchGeometry: Equatable, Sendable {
     /// True when any part of `frame` falls under the notch. macOS does not draw such items.
     public func isUnderNotch(_ frame: CGRect) -> Bool {
         guard let notchSpan else { return false }
-        return frame.maxX > notchSpan.lowerBound && frame.minX < notchSpan.upperBound
+        // 1 pt of slack: icons shift by fractions of a point as neighbours change
+        // width, and one merely touching the notch's edge isn't under it.
+        return frame.maxX > notchSpan.lowerBound + 1 && frame.minX < notchSpan.upperBound - 1
     }
 }

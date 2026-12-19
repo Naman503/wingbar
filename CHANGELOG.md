@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.3.0: 2026-12-19
+
+### Changed
+- **Showing and hiding the Left Wing, redesigned.** About ten separate flags (shown, dimmed, held, pointer left, two Space signals, pre-placed windows) used to decide this and could disagree, causing late, missing and flickering Left Wings. Now one state decides it (is this Space full screen, is the bar drawn), applied the same way on every signal, and both Left Wings (desktop and full screen) always hold the icons, so showing one is only a change of opacity.
+- **Driven by the window server instead of timers.** Wingbar watches the menu bar's own windows and is told the moment the bar appears or goes (also at the start of a swipe between full-screen apps, which macOS otherwise only reports at the end). Timers remain as a backup.
+- **Appears instantly.** The fade-in trailed the native icons by ~95 ms; the Left Wing now appears with them (measured 9–42 ms after the native bar in every case, 0 ms on desktops). It still fades out.
+
+### Fixed
+- Tailscale (the icon right of the notch) jumped into the Left Wing and back, rebuilding it each time: that slot's icon now always stays in the slot.
+- Left Wing missing or late when switching between two full-screen apps.
+- Ollama's menu opened at the far left: parked icons now show their menu under the Left Wing icon.
+- Scans taken mid-swipe read positions in motion; they now wait for the swipe to end.
+
+### Added
+- `app/scripts/space-test/run.sh`: an automated Space-switch and full-screen-reveal test that measures the Left Wing against the native bar.
+
 ## 0.2.16: 2026-12-18
 
 ### Fixed
