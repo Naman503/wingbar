@@ -28,6 +28,11 @@ public struct WingPreferences: Codable, Equatable, Sendable {
     public var mayCapture: Bool { screenRecordingEnabled && iconPictures != .off }
     /// Icons kept live even in capture-once mode (e.g. a CPU graph you keep in the Left Wing).
     public var liveItems: Set<String> = []
+    /// Icons to watch for changes (a warning badge, a status flip): when one that
+    /// isn't in the Left Wing changes, it shows there for a few seconds.
+    public var watchedItems: Set<String> = []
+    /// A small dot on watched icons that changed since they were last clicked.
+    public var changeDot = true
     /// Left Wing order when `order` is `.custom`; items not listed follow in menu bar order.
     public var customOrder: [String] = []
     public var visibility: WingVisibility = .always
@@ -96,6 +101,8 @@ public struct WingPreferences: Codable, Equatable, Sendable {
         iconPictures = try c.decodeIfPresent(IconPictureMode.self, forKey: .iconPictures) ?? base.iconPictures
         screenRecordingEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingEnabled) ?? base.screenRecordingEnabled
         liveItems = try c.decodeIfPresent(Set<String>.self, forKey: .liveItems) ?? base.liveItems
+        watchedItems = try c.decodeIfPresent(Set<String>.self, forKey: .watchedItems) ?? base.watchedItems
+        changeDot = try c.decodeIfPresent(Bool.self, forKey: .changeDot) ?? base.changeDot
         customOrder = try c.decodeIfPresent([String].self, forKey: .customOrder) ?? base.customOrder
         visibility = try c.decodeIfPresent(WingVisibility.self, forKey: .visibility) ?? base.visibility
         keepHiddenClosed = try c.decodeIfPresent(Bool.self, forKey: .keepHiddenClosed) ?? base.keepHiddenClosed

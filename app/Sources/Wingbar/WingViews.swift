@@ -70,6 +70,8 @@ final class WingButton: NSView {
     /// Horizontal inset of the highlight from the button's edges.
     var highlightInset: CGFloat = 0
     var isHighlighted = false { didSet { needsDisplay = true } }
+    /// A small dot: this (watched) icon changed since it was last clicked.
+    var showsDot = false { didSet { if showsDot != oldValue { needsDisplay = true } } }
     var onClick: ((WingButton) -> Void)?
     var onRightClick: ((WingButton, NSEvent) -> Void)?
     /// ⌘-drag, like real menu bar icons: called with the drop point (screen coordinates).
@@ -175,6 +177,12 @@ final class WingButton: NSView {
             Self.tinted(image, with: dark ? .white : .black).draw(in: rect)
         } else {
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        if showsDot {
+            let d: CGFloat = 5
+            let dot = NSRect(x: min(rect.maxX - 1, bounds.maxX - d - 1), y: min(rect.maxY - d + 2, bounds.maxY - d - 2), width: d, height: d)
+            NSColor.systemOrange.setFill()
+            NSBezierPath(ovalIn: dot).fill()
         }
     }
 

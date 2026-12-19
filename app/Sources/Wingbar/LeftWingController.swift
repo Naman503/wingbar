@@ -164,6 +164,7 @@ final class LeftWingController {
                 self.lastPrefs = prefs
                 self.restartImageTimer()
                 if old.scanInterval != prefs.scanInterval { self.restartScanTimer() }
+                if old.watchedItems != prefs.watchedItems || old.mayCapture != prefs.mayCapture { self.restartWatchTimer() }
                 if old.visibility != prefs.visibility { self.updateHoverMonitor() }
                 Permissions.shared.screenRecordingAllowed = prefs.screenRecordingEnabled
                 if old.iconPictures != prefs.iconPictures || old.liveItems != prefs.liveItems
@@ -192,6 +193,7 @@ final class LeftWingController {
         tickTimer?.tolerance = 0.25  // lets macOS batch wake-ups with other timers
         restartScanTimer()
         restartImageTimer()
+        restartWatchTimer()
         updateHoverMonitor()
         setUpNotchPanel()
         tick()
@@ -243,6 +245,7 @@ final class LeftWingController {
         if pause {
             tickTimer?.invalidate()
             scanTimer?.invalidate()
+            watchTimer?.invalidate()
             stopRevealTimer()
         } else {
             tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -251,6 +254,7 @@ final class LeftWingController {
             tickTimer?.tolerance = 0.25
             quietScans = 0
             restartScanTimer()
+            restartWatchTimer()
             tick()
             rescan()
         }
@@ -754,6 +758,7 @@ final class LeftWingController {
             let firstScan = appliedGeneration == 0
             appliedGeneration = generation
             scan = result
+            noteTitleChanges(result)
             let signature = result.items.map { "\($0.id)@\(Int($0.frame.minX))/\(Int($0.frame.width))/\($0.placement)" }.joined(separator: ",")
             if signature == lastScanSignature { quietScans += 1 } else {
                 lastScanSignature = signature
@@ -936,8 +941,16 @@ final class LeftWingController {
 
     private func entries() -> [WingEntry] {
         let inPlace = Set([slotItem?.id].compactMap { $0 })
-        let ordered = WingOrdering.sorted(hiddenItems.filter { !inPlace.contains($0.id) }, by: prefs)
-        var result = [WingEntry]()
+        // Watched icons that just changed come first, whatever their rule.
+        let now = Date()
+        let popped = scan.items.filter { item in
+            (popUntil[item.id].map { $0 > now } ?? false) && item.placement != .visible && !inPlace.contains(item.id)
+        }
+        let poppedIDs = Set(popped.map(\.id))
+        var result = popped.map { item in
+            WingEntry(kind: .item(item.id), width: (displayImage(for: item)?.size.width ?? 18) * scaleFactor)
+        }
+        let ordered = WingOrdering.sorted(hiddenItems.filter { !inPlace.contains($0.id) && !poppedIDs.contains($0.id) }, by: prefs)
         var placedGroups = Set<UUID>()
         for item in ordered {
             if let group = prefs.group(containing: item.id) {
@@ -953,7 +966,71 @@ final class LeftWingController {
     }
 
     private func item(_ id: String) -> MenuBarItem? {
-        hiddenItems.first { $0.id == id } ?? (id == gapItemID ? scan.items.first { $0.id == id } : nil)
+        hiddenItems.first { $0.id == id }
+            ?? (id == gapItemID || popUntil[id] != nil ? scan.items.first { $0.id == id } : nil)
+    }
+
+    // MARK: - Watching icons for changes
+
+    /// When a watched icon last changed (it keeps a dot until clicked), and until
+    /// when one that isn't normally in the Left Wing is shown there.
+    private var changedAt: [String: Date] = [:]
+    private var popUntil: [String: Date] = [:]
+    /// Icons the Left Wing showed in its last layout.
+    private var shownInWing = Set<String>()
+    private var watchTimer: Timer?
+
+    private func restartWatchTimer() {
+        watchTimer?.invalidate()
+        watchTimer = nil
+        guard prefs.mayCapture, !prefs.watchedItems.isEmpty, !paused else { return }
+        watchTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkWatched() }
+        }
+        watchTimer?.tolerance = 1
+        checkWatched()
+    }
+
+    /// Picture changes (Screen Recording on): re-take watched icons' pictures.
+    private func checkWatched() {
+        guard !paused, prefs.mayCapture else { return }
+        let targets = scan.items.filter { prefs.watchedItems.contains($0.id) && $0.windowID != nil }
+        guard !targets.isEmpty else { return }
+        Task { handleChanges(await images.recaptureForChanges(targets, prefs: prefs)) }
+    }
+
+    /// Text changes, free with every scan: the label macOS gives each icon
+    /// (Earshot's count, a usage %, Wi-Fi bars). No Screen Recording needed.
+    private var lastTitles: [String: String] = [:]
+
+    private func noteTitleChanges(_ result: ScanResult) {
+        var changed = Set<String>()
+        for item in result.items where prefs.watchedItems.contains(item.id) {
+            if let old = lastTitles[item.id], old != item.title { changed.insert(item.id) }
+            lastTitles[item.id] = item.title
+        }
+        handleChanges(changed)
+    }
+
+    private func handleChanges(_ changed: Set<String>) {
+        guard !changed.isEmpty else { return }
+        do {
+            let now = Date()
+            for id in changed {
+                changedAt[id] = now
+                guard !shownInWing.contains(id) else { continue }
+                popUntil[id] = now.addingTimeInterval(10)
+                Timer.scheduledTimer(withTimeInterval: 10.1, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let until = self.popUntil[id], until <= Date() else { return }
+                        self.popUntil[id] = nil
+                        self.rebuild()
+                    }
+                }
+            }
+            Diag.log("wing.log", "changed: " + changed.compactMap { id in scan.items.first { $0.id == id }?.displayName }.joined(separator: ", "))
+            rebuild()
+        }
     }
 
     private func members(of groupID: String) -> [MenuBarItem] {
@@ -1014,7 +1091,14 @@ final class LeftWingController {
         let frame = NSRect(x: minX, y: bar.minY, width: maxX - minX, height: bar.height)
         wingFrame = frame
         // Rebuilding the views costs a redraw; skip it when nothing changed.
-        let signature = "\(frame)|\(prefs.background)|\(scaleFactor)|" + layout.slots.map { slot in
+        shownInWing = Set(shownKinds.flatMap { kind -> [String] in
+            switch kind {
+            case let .item(id): [id]
+            case let .group(id): members(of: id).map(\.id)
+            }
+        })
+        let dots = shownInWing.filter(showsDot).sorted().joined(separator: ",")
+        let signature = "\(frame)|\(prefs.background)|\(scaleFactor)|dots:\(dots)|" + layout.slots.map { slot in
             switch slot.kind {
             case .overflow: "‹\(slot.x)"
             case let .entry(.item(id)): "\(id)@\(slot.x)/\(slot.width)"
@@ -1059,6 +1143,7 @@ final class LeftWingController {
                 button.image = displayImage(for: item)
                 button.toolTip = item.displayName
                 button.identifier = NSUserInterfaceItemIdentifier(id)
+                button.showsDot = showsDot(id)
                 // Look the item up when clicked: these views can outlive the scan they came from.
                 button.onClick = { [weak self] b in
                     guard let self, let current = self.item(id) else { return }
@@ -1087,6 +1172,10 @@ final class LeftWingController {
             content.addSubview(line)
         }
         return content
+    }
+
+    private func showsDot(_ id: String) -> Bool {
+        prefs.changeDot && prefs.watchedItems.contains(id) && changedAt[id] != nil
     }
 
     /// Opacity the Left Wing should have while shown ("on hover" mode fades it out
@@ -1328,6 +1417,10 @@ final class LeftWingController {
     /// notch); panels and popovers are moved under the Left Wing icon.
     private func activate(_ item: MenuBarItem, from view: NSView) {
         defer { (view as? WingButton)?.isHighlighted = false }
+        if changedAt.removeValue(forKey: item.id) != nil {
+            (view as? WingButton)?.showsDot = false
+            Task { rebuild() }
+        }
         guard let element = scan.element(for: item) else { return }
         // Clicking the icon again closes what it opened, like the real icon. The
         // click itself (outside the app) usually closes a menu or popover a moment
@@ -1612,6 +1705,15 @@ final class LeftWingController {
             live.state = prefs.liveItems.contains(item.id) ? .on : .off
             live.toolTip = "Keep updating this icon's picture (for clocks, graphs and percentages)."
             menu.addItem(live)
+        }
+        do {
+            let watch = ClosureMenuItem("Show When It Changes") { [weak self] in
+                guard let self else { return }
+                if self.store.prefs.watchedItems.contains(item.id) { self.store.prefs.watchedItems.remove(item.id) } else { self.store.prefs.watchedItems.insert(item.id) }
+            }
+            watch.state = prefs.watchedItems.contains(item.id) ? .on : .off
+            watch.toolTip = "Watch this icon; when it changes it gets a dot, and if it isn't in the Left Wing it shows there for a few seconds."
+            menu.addItem(watch)
         }
         if prefs.needsDirectClick.contains(item.id) {
             menu.addItem(ClosureMenuItem("Try Opening from Wingbar Again") { [weak self] in

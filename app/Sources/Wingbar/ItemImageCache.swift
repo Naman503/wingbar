@@ -94,8 +94,43 @@ final class ItemImageCache {
 
     /// Hash of each picture's pixels, to skip re-saving unchanged ones.
     private var fingerprints: [String: Int] = [:]
+    /// Last pixels of watched icons, and which of them changed in the last capture.
+    private var watchedPixels: [String: Data] = [:]
+    private var changedIDs = Set<String>()
 
-    private func capture(_ targets: [MenuBarItem]) async -> Bool {
+    /// Re-takes these icons' pictures (Screen Recording permitting) and returns
+    /// the ones that visibly changed since last time. A change is more than 2% of
+    /// pixels differing, so anti-aliasing shimmer doesn't count; the first
+    /// picture of an icon is never a change.
+    func recaptureForChanges(_ items: [MenuBarItem], prefs: WingPreferences) async -> Set<String> {
+        guard prefs.mayCapture else { return [] }
+        changedIDs = []
+        _ = await capture(items, watching: true)
+        return changedIDs
+    }
+
+    private func noteWatched(_ id: String, _ image: CGImage) {
+        guard let data = image.dataProvider?.data as Data? else { return }
+        let key = cacheKey(id)
+        defer { watchedPixels[key] = data }
+        guard let old = watchedPixels[key] else { return }
+        guard old.count == data.count else { changedIDs.insert(id); return }
+        let step = 4 // compare RGBA pixels
+        var differing = 0
+        old.withUnsafeBytes { a in
+            data.withUnsafeBytes { b in
+                var i = 0
+                while i + 3 < a.count {
+                    if abs(Int(a[i]) - Int(b[i])) > 24 || abs(Int(a[i + 1]) - Int(b[i + 1])) > 24
+                        || abs(Int(a[i + 2]) - Int(b[i + 2])) > 24 || abs(Int(a[i + 3]) - Int(b[i + 3])) > 24 { differing += 1 }
+                    i += step
+                }
+            }
+        }
+        if differing * 50 > data.count / step { changedIDs.insert(id) }
+    }
+
+    private func capture(_ targets: [MenuBarItem], watching: Bool = false) async -> Bool {
         guard !targets.isEmpty else { return false }
         guard !capturing else {
             queued.append(contentsOf: targets)
@@ -151,6 +186,7 @@ final class ItemImageCache {
             }
             // macOS draws icons it's hiding (under the notch) dimmed; show them at full strength.
             let cropped = Self.undimmed(raw) ?? raw
+            if watching { noteWatched(item.id, cropped) }
             // Live pictures are re-taken every few seconds but rarely change:
             // skip the redraw, PNG encoding and disk write when they're identical.
             let fingerprint = (cropped.dataProvider?.data as Data?)?.hashValue

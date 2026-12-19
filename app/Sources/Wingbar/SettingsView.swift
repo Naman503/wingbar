@@ -291,6 +291,15 @@ private struct ArrangeRow: View {
                     .toggleStyle(.button)
                     .help("Keep this icon's picture live (for clocks, graphs and percentages)")
                 }
+                do {
+                    Toggle(isOn: Binding(
+                        get: { store.prefs.watchedItems.contains(row.item.id) },
+                        set: { if $0 { store.prefs.watchedItems.insert(row.item.id) } else { store.prefs.watchedItems.remove(row.item.id) } })) {
+                        Image(systemName: "bell.badge")
+                    }
+                    .toggleStyle(.button)
+                    .help("Show when it changes: a dot in the Left Wing, and a few seconds there if it's normally tucked away")
+                }
                 Picker("", selection: Binding(get: { store.prefs.rule(for: row.item.id) }, set: { store.setRule($0, for: row.item.id) })) {
                     ForEach(ItemRule.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -503,6 +512,11 @@ private struct LeftWingTab: View {
                     }
                 }
                 }
+            }
+            Section("Watched icons") {
+                Toggle("Dot on watched icons that changed", isOn: $store.prefs.changeDot)
+                Text("Watch an icon with its bell in Arrange, or ⌥ + right-click it › Show When It Changes. When it changes it gets a dot until you click it; if it's set to Don't show or is in the overflow, it also appears in the Left Wing for 10 seconds. Changes in an icon's text (a count, a percentage) are noticed without Screen Recording; changes only in its picture (a badge) need Screen Recording on.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("When it's full") {
                 Picker("Overflow style", selection: $store.prefs.overflowStyle) {

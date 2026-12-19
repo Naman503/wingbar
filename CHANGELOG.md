@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.0: 2026-12-20
+
+### Added
+- **Show when it changes.** Watch any icon (⌥ + right-click › Show When It Changes, or its bell in Arrange). When it changes it gets a small orange dot in the Left Wing until you click it, and if it's set to Don't show or sits in the overflow, it appears at the front of the Left Wing for 10 seconds. Changes in an icon's text (a count, a percentage, Wi-Fi bars) are read from accessibility with every scan, no Screen Recording needed; changes only in its picture (a badge) are caught every 5 s when Screen Recording is on. Settings › Left Wing › Watched icons turns the dot off.
+
 ## 0.3.2: 2026-12-20
 
 ### Fixed
