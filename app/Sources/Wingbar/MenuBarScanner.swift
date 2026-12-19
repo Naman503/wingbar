@@ -63,7 +63,7 @@ enum MenuBarScanner {
         let own = getpid()
         return list.compactMap { w in
             // Wingbar's own panels (Left Wing, notch hover) sit at the same level.
-            guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
+            guard (w[kCGWindowOwnerPID as String] as? Int32) != own, !MenuBarState.isTransitionCopy(w),
                   (w[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.statusWindow)),
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat],
                   let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],

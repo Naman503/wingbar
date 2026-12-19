@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.3.2: 2026-12-20
+
+### Fixed
+- **Two icons on top of each other right of the notch** with Screen Recording off (or before a picture exists): the gap filler drew the app's icon over the real one. It now draws over the real icon only with a true picture of it, otherwise only where macOS leaves the slot blank. It also follows "show on hover".
+- **Full-screen apps with the menu bar set to always show** were treated as desktops (the Left Wing was missing there). Wingbar now asks the window server which kind of Space is showing.
+- **The Left Wing could stay hidden in full screen** after the pointer moved down while the bar stayed (a popover open, a tall toolbar): it comes back after a second again. If macOS refuses the bar-window watch, the pointer checks are used instead.
+- Two quick Space switches in a row: the second was taken for a duplicate of the first.
+- A ⌘-drag during a Space switch could leave the new full-screen Left Wing unshown.
+- Tailscale could still slip into the Left Wing: the icon scanner paired icons with the Dock's Space-switch copies of windows. It now skips those.
+
+### Changed
+- Lighter: the window server's "bar about to show" signal, which also fires on every app or tab switch on a desktop, no longer runs a full check there; app switches scan icons at most every 2 s; bursts of 20+ bar events run one check.
+
 ## 0.3.1: 2026-12-19
 
 ### Fixed

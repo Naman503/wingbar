@@ -50,16 +50,49 @@ enum MenuBarState {
     /// True when the menu bar hides itself until the pointer reaches the top:
     /// a full-screen app is in front, or "Automatically hide and show the menu bar" is on.
     static func isAutoHiding() -> Bool {
-        UserDefaults.standard.bool(forKey: "_HIHideMenuBar") || isFrontWindowFullScreen()
+        UserDefaults.standard.bool(forKey: "_HIHideMenuBar") || (spaceIsFullScreen() ?? isFrontWindowFullScreen())
+    }
+
+    private typealias ConnectionFn = @convention(c) () -> Int32
+    private typealias CopySpacesFn = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private static let copySpaces: (connection: Int32, copy: CopySpacesFn)? = {
+        guard let lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let conn = dlsym(lib, "SLSMainConnectionID"), let copy = dlsym(lib, "SLSCopyManagedDisplaySpaces") else { return nil }
+        return (unsafeBitCast(conn, to: ConnectionFn.self)(), unsafeBitCast(copy, to: CopySpacesFn.self))
+    }()
+
+    /// Whether the Space showing on the notched screen is a full-screen app's
+    /// (type 4), straight from the window server; nil if it can't be read.
+    /// Unlike the front app, this is already right when a Space change is reported.
+    static func spaceIsFullScreen() -> Bool? {
+        guard let copySpaces, let raw = copySpaces.copy(copySpaces.connection)?.takeRetainedValue(),
+              let displays = raw as? [[String: Any]], !displays.isEmpty else { return nil }
+        let screen = NSScreen.screens.first { $0.auxiliaryTopLeftArea != nil } ?? NSScreen.screens.first
+        let id = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        let uuid = id.flatMap { CGDisplayCreateUUIDFromDisplayID($0)?.takeRetainedValue() }
+            .map { CFUUIDCreateString(nil, $0) as String }
+        let display = displays.first { ($0["Display Identifier"] as? String) == uuid }
+            ?? displays.first { ($0["Display Identifier"] as? String) == "Main" } ?? displays[0]
+        guard let current = display["Current Space"] as? [String: Any], let type = current["type"] as? Int else { return nil }
+        return type == 4
     }
 
     /// Whether any status icon is drawn this instant, i.e. the bar is showing.
+    /// The Dock draws copies of windows (Wingbar's panels, the bar's icons) while
+    /// it animates a Space switch; they sit at the icons' level and size. The
+    /// icon scanner skips them (they'd be paired with the wrong icons).
+    nonisolated static func isTransitionCopy(_ window: [String: Any]) -> Bool {
+        (window[kCGWindowOwnerName as String] as? String) == "Dock"
+    }
+
     static func statusIconsDrawn() -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
         let own = getpid()
         return list.contains { w in
             // Wingbar's own Left Wing panel sits at this level too; it doesn't count.
+            // The Dock's copies count here: during a swipe between full-screen apps,
+            // the bar macOS shows IS those copies.
             guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
                   (w[kCGWindowLayer as String] as? Int) == statusLevel,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
@@ -74,7 +107,7 @@ enum MenuBarState {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         let level = Int(CGWindowLevelForKey(.statusWindow)), own = getpid()
         return list.compactMap { w -> String? in
-            guard (w[kCGWindowOwnerPID as String] as? Int32) != own, (w[kCGWindowLayer as String] as? Int) == level,
+            guard (w[kCGWindowOwnerPID as String] as? Int32) != own, !isTransitionCopy(w), (w[kCGWindowLayer as String] as? Int) == level,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat], b["Y"] == 0,
                   (b["Height"] ?? 0) < 60, (b["Height"] ?? 0) >= 20, (b["Width"] ?? 0) <= 400 else { return nil }
             return "\(w[kCGWindowOwnerName as String] as? String ?? "?") \(Int(b["Width"] ?? 0))×\(Int(b["Height"] ?? 0)) at x \(Int(b["X"] ?? 0))"

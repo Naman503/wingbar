@@ -114,7 +114,11 @@ final class LeftWingController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.tick()
-                self.rescan()
+                // Icons rarely change on an app switch; scan at most every 2 s for them.
+                if Date().timeIntervalSince(self.lastActivationScan) > 2 {
+                    self.lastActivationScan = Date()
+                    self.rescan()
+                }
             }
         }
         // A launching app makes its icon a moment later; a quitting one takes it away.
@@ -387,13 +391,13 @@ final class LeftWingController {
     private func applyVisibility(fade: Bool = false) {
         let barShown = menuBarVisible && !paused && !(autoHiding && pointerLeftAt != nil)
         let wingOn = barShown && wingReady && prefs.leftWingEnabled
-        let gapOn = barShown && gapReady && prefs.leftWingEnabled
+        let gapOn = barShown && gapReady && prefs.leftWingEnabled && wingAlpha > 0
         let (activeWing, activeGap) = autoHiding ? (fullScreenWing, fullScreenGap) : (desktopWing, desktopGap)
         let (idleWing, idleGap) = autoHiding ? (desktopWing, desktopGap) : (fullScreenWing, fullScreenGap)
         setAlpha(idleWing, 0, fade: false, keepOnScreen: false)
         setAlpha(idleGap, 0, fade: false, keepOnScreen: false)
         setAlpha(activeWing, wingOn ? wingAlpha : 0, fade: fade, keepOnScreen: wingReady)
-        setAlpha(activeGap, gapOn ? 1 : 0, fade: fade, keepOnScreen: gapReady)
+        setAlpha(activeGap, gapOn ? wingAlpha : 0, fade: fade, keepOnScreen: gapReady)
     }
 
     private func setAlpha(_ panel: BarPanel, _ alpha: CGFloat, fade: Bool, keepOnScreen: Bool) {
@@ -404,6 +408,7 @@ final class LeftWingController {
         // ready, and showing it later is only a change of opacity.
         if (keepOnScreen || alpha > 0), !panel.isVisible {
             panel.alphaValue = 0
+            targets[key] = 0
             panel.orderFrontRegardless()
         }
         guard targets[key] != alpha else { return }
@@ -439,6 +444,8 @@ final class LeftWingController {
     /// When the last Space change was handled, and what it found, so a second
     /// signal for the same change doesn't redo the work.
     private var lastSpaceChangeAt = Date.distantPast
+    private var lastSpaceSource = ""
+    private var lastActivationScan = Date.distantPast
     private var lastSpaceHidden = false
     /// Whether the window server's Space signal is working (then the workspace
     /// notification is only a backup).
@@ -448,10 +455,17 @@ final class LeftWingController {
     private func spaceDidChange(source: String) {
         // Judge the new Space by what's drawn: final by the time either signal
         // arrives, unlike the front app, which macOS switches a moment later.
-        let hiddenHere = !MenuBarState.statusIconsDrawn() || UserDefaults.standard.bool(forKey: "_HIHideMenuBar")
-        if Date().timeIntervalSince(lastSpaceChangeAt) < 0.5, hiddenHere == lastSpaceHidden {
-            return tick() // the same change, reported twice
+        // "Full screen" here means: use the full-screen Left Wing (a full-screen
+        // app's Space, or a menu bar that hides itself everywhere). The window
+        // server says which kind of Space this is; without it, a bar that isn't
+        // drawn on arrival means the same.
+        let hiddenHere = UserDefaults.standard.bool(forKey: "_HIHideMenuBar")
+            || (MenuBarState.spaceIsFullScreen() ?? !MenuBarState.statusIconsDrawn())
+        // The same change reported by both sources: only the backup can repeat one.
+        if source != lastSpaceSource, Date().timeIntervalSince(lastSpaceChangeAt) < 0.5, hiddenHere == lastSpaceHidden {
+            return tick()
         }
+        lastSpaceSource = source
         let started = Date()
         lastSpaceChangeAt = started
         lastSpaceHidden = hiddenHere
@@ -466,7 +480,7 @@ final class LeftWingController {
             // filled right now, before the first reveal.
             replaceFullScreenPanels()
         }
-        menuBarVisible = !hiddenHere && MenuBarState.statusIconsDrawn()
+        menuBarVisible = MenuBarState.statusIconsDrawn()
         rebuild(fade: false)
         Diag.log("wing.log", "Space changed (\(source)); bar \(hiddenHere ? "hidden" : "showing") here; "
             + "Left Wing \(targets[ObjectIdentifier(wingPanel)] ?? 0 > 0 ? "shown" : "hidden") in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
@@ -500,7 +514,8 @@ final class LeftWingController {
     private var willShowAt: Date?
 
     private func menuBarWillShow() {
-        guard autoHiding, !menuBarVisible else { return tick() }
+        // Also sent constantly on desktops (app and tab switches): nothing to do there.
+        guard autoHiding, !menuBarVisible else { return }
         if barEvents { return } // the bar's own show event follows within a few ms
         willShowAt = Date()
         revealBoost?.invalidate()
@@ -523,9 +538,15 @@ final class LeftWingController {
     private var swipeUntil = Date.distantPast
     private var barCheck: Timer?
 
+    /// Which way the running bar check is looking: one burst of 20+ events
+    /// (one per bar window) needs only one check.
+    private var barCheckShowing: Bool?
+
     private func barWindowShown() {
-        barCheck?.invalidate()
         guard !menuBarVisible else { return }
+        if barCheckShowing == true, barCheck?.isValid == true { return }
+        barCheck?.invalidate()
+        barCheckShowing = true
         if autoHiding, let screen = NSScreen.screens.first, screen.frame.maxY - NSEvent.mouseLocation.y > 60 {
             // Not a reveal by the pointer: the bar comes with a swipe to another
             // Space. Show the Left Wing with it (it slides along with this Space).
@@ -548,7 +569,10 @@ final class LeftWingController {
     private func barWindowHidden() {
         // One icon window going (an app quitting) doesn't mean the bar went:
         // look a few times over the next 100 ms.
+        guard menuBarVisible else { return }
+        if barCheckShowing == false, barCheck?.isValid == true { return }
         barCheck?.invalidate()
+        barCheckShowing = false
         var tries = 0
         confirmBar()
         guard menuBarVisible else { return }
@@ -578,8 +602,11 @@ final class LeftWingController {
         let drawn = MenuBarState.statusIconsDrawn()
         // Just after a Space change macOS still reports the old front app (full
         // screen or not), so trust what was decided at the change for a moment.
-        let settling = Date().timeIntervalSince(lastSpaceChangeAt) < 0.6
-        setAutoHiding(settling ? lastSpaceHidden : MenuBarState.isAutoHiding() || !drawn)
+        // (Only needed when the window server can't say which kind of Space this is.)
+        let known = MenuBarState.spaceIsFullScreen()
+        let settling = known == nil && Date().timeIntervalSince(lastSpaceChangeAt) < 0.6
+        setAutoHiding(settling ? lastSpaceHidden
+            : known.map { $0 || UserDefaults.standard.bool(forKey: "_HIHideMenuBar") } ?? (MenuBarState.isAutoHiding() || !drawn))
         if let anchor = sections.icon.button?.effectiveAppearance {
             for panel in [desktopWing, fullScreenWing, desktopGap, fullScreenGap] { panel.appearance = anchor }
             // Pictures carry the bar's look; when it flips light/dark, use (or take) the other set.
@@ -665,6 +692,16 @@ final class LeftWingController {
             if pointerLeftAt == nil, !isDraggingIcon, !MenuBarState.isMenuOpen() {
                 pointerLeftAt = Date()
                 applyVisibility(fade: true)
+                // The bar may stay after all (a popover is open, a tall toolbar):
+                // show the Left Wing again if it's still there a second later.
+                Timer.scheduledTimer(withTimeInterval: 1.1, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.autoHiding, let left = self.pointerLeftAt,
+                              Date().timeIntervalSince(left) >= 1, MenuBarState.statusIconsDrawn() else { return }
+                        self.pointerLeftAt = nil
+                        self.applyVisibility(fade: false)
+                    }
+                }
             }
         } else if pointerLeftAt != nil {
             // Came back before the bar went: show again.
@@ -745,7 +782,7 @@ final class LeftWingController {
             if !fresh.isEmpty || !leaving.isEmpty { rescan(after: .milliseconds(350)) }
             WindowServerEvents.watchMenuBarWindows()
             reconcileLayout(with: result)
-            await images.refresh(hiddenItems + inPlaceItems.filter { gap in !hiddenItems.contains { $0.id == gap.id } }, prefs: prefs)
+            await images.refresh(hiddenItems + [slotItem].compactMap { $0 }.filter { gap in !hiddenItems.contains { $0.id == gap.id } }, prefs: prefs)
             rebuild()
             setUpNotchPanel()
         }
@@ -775,7 +812,7 @@ final class LeftWingController {
             MainActor.assumeIsolated {
                 guard let self, (self.targets[ObjectIdentifier(self.wingPanel)] ?? 0) > 0 || self.overflowPanel.isVisible else { return }
                 Task {
-                    let resized = await self.images.refresh(self.hiddenItems + self.inPlaceItems.filter { gap in !self.hiddenItems.contains { $0.id == gap.id } }, prefs: self.prefs)
+                    let resized = await self.images.refresh(self.hiddenItems + [self.slotItem].compactMap { $0 }.filter { gap in !self.hiddenItems.contains { $0.id == gap.id } }, prefs: self.prefs)
                     if resized { self.rebuild() } else { self.refreshImagesInPlace() }
                 }
             }
@@ -862,21 +899,43 @@ final class LeftWingController {
 
     private var inPlaceItems: [MenuBarItem] {
         guard let notch = scan.notch ?? MenuBarScanner.currentNotch(), let span = notch.notchSpan else { return [] }
-        let slot = scan.items.filter { item in
+        guard let slot = slotItem else { return [] }
+        // Drawn over the real icon only with a true picture of it (then it's the
+        // same image in the same spot); otherwise (no Screen Recording, no picture
+        // yet) only when macOS leaves the slot blank, or it would show two icons.
+        if images.image(for: slot) != nil { return [slot] }
+        return Self.isUndrawn(slot) ? [slot] : []
+    }
+
+    /// The icon in the first slot right of the notch. It never goes into the
+    /// Left Wing: deciding by whether macOS happens to draw it flipped it between
+    /// the two (each flip rebuilt the whole Left Wing: a flicker).
+    private var slotItem: MenuBarItem? {
+        guard let notch = scan.notch ?? MenuBarScanner.currentNotch(), let span = notch.notchSpan else { return nil }
+        return scan.items.filter { item in
             item.windowID != nil && item.placement != .parked && prefs.group(containing: item.id) == nil
                 && prefs.rule(for: item.id) != .never
-                && item.frame.minX >= span.upperBound && item.frame.minX <= span.upperBound + 32
+                && item.frame.minX >= span.upperBound - 2 && item.frame.minX <= span.upperBound + 32
                 && item.frame.maxX <= notch.screenFrame.maxX
         }.min { $0.frame.minX < $1.frame.minX }
-        // Whatever icon holds this slot is drawn here, always, and never goes into
-        // the Left Wing. Deciding by whether macOS happens to draw it flipped the
-        // icon between the two (each flip rebuilt the whole Left Wing: a flicker).
-        // When macOS draws it too, the copy is the same picture in the same spot.
-        return slot.map { [$0] } ?? []
+    }
+
+    /// The bar is drawn but this icon's window isn't.
+    private static func isUndrawn(_ item: MenuBarItem) -> Bool {
+        guard let id = item.windowID else { return false }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let level = Int(CGWindowLevelForKey(.statusWindow)), own = getpid()
+        var barDrawn = false
+        for w in list where (w[kCGWindowLayer as String] as? Int) == level && (w[kCGWindowOwnerPID as String] as? Int32) != own
+            && !MenuBarState.isTransitionCopy(w) {
+            if (w[kCGWindowNumber as String] as? UInt32) == id { return false }
+            if let b = w[kCGWindowBounds as String] as? [String: CGFloat], b["Y"] == 0 { barDrawn = true }
+        }
+        return barDrawn
     }
 
     private func entries() -> [WingEntry] {
-        let inPlace = Set(inPlaceItems.map(\.id))
+        let inPlace = Set([slotItem?.id].compactMap { $0 })
         let ordered = WingOrdering.sorted(hiddenItems.filter { !inPlace.contains($0.id) }, by: prefs)
         var result = [WingEntry]()
         var placedGroups = Set<UUID>()
@@ -918,8 +977,9 @@ final class LeftWingController {
     /// then applies visibility. Building never depends on whether the bar is
     /// showing, so the views are always ready before they're needed.
     private func rebuild(fade: Bool = false) {
-        // Mid ⌘-drag: leave the Left Wing (and the icon being dragged) as is.
-        guard !isDraggingIcon else { return }
+        // Mid ⌘-drag: leave the Left Wing's icons (and the one being dragged) as
+        // they are; just make sure the right panels show.
+        guard !isDraggingIcon else { return applyVisibility(fade: fade) }
         let entries = entries()
         guard let notch = scan.notch ?? MenuBarScanner.currentNotch(),
               NSScreen.screens.contains(where: { $0.frame == notch.screenFrame }),

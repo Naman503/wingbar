@@ -53,16 +53,17 @@ enum WindowServerEvents {
         var events = Event.allCases.filter { register(proc, $0.rawValue, nil) == 0 }
         // The bar's show/hide events only come for windows we ask about.
         if request == nil { events.removeAll { $0 == .barWindowShown || $0 == .barWindowHidden } }
-        watchMenuBarWindows()
+        // Without the window watch, the bar's show/hide events don't come.
+        if !watchMenuBarWindows() { events.removeAll { $0 == .barWindowShown || $0 == .barWindowHidden } }
         return events
     }
 
     /// Asks for show/hide events on the menu bar's windows (its own, and every
     /// status icon's). Icons come and go with apps, so call again after scans;
     /// it only talks to the window server when the set changed.
-    @MainActor
-    static func watchMenuBarWindows() {
-        guard let request else { return }
+    @MainActor @discardableResult
+    static func watchMenuBarWindows() -> Bool {
+        guard let request else { return false }
         let own = getpid()
         let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
         // Only windows that really are part of the bar: at the top, bar height.
@@ -70,13 +71,16 @@ enum WindowServerEvents {
         // those showing must not count as the menu bar appearing.
         let ids = list.compactMap { w -> UInt32? in
             guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
+                  (w[kCGWindowOwnerName as String] as? String) != "Dock", // Space-switch copies
                   let layer = w[kCGWindowLayer as String] as? Int, layer == 24 || layer == 25,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat], b["Y"] == 0, (b["Height"] ?? 99) < 60,
                   let id = w[kCGWindowNumber as String] as? Int else { return nil }
             return UInt32(id)
         }.sorted()
-        guard ids != watched, !ids.isEmpty else { return }
+        guard ids != watched, !ids.isEmpty else { return !watched.isEmpty }
+        let result = ids.withUnsafeBufferPointer { request(connection, $0.baseAddress!, Int32(ids.count)) }
+        guard result == 0 else { return false }
         watched = ids
-        _ = ids.withUnsafeBufferPointer { request(connection, $0.baseAddress!, Int32(ids.count)) }
+        return true
     }
 }
