@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.4.1: 2026-12-22
+
+### Fixed
+- **The Left Wing and the icon after the notch stayed visible for up to ~0.85 s after arriving in a full-screen app** (entering full screen, or switching between full-screen apps). Three causes, found with the automated Space test (now flagging anything over 30 ms):
+  - The Dock's copies of the old bar linger for a moment at the end of a swipe and were taken for the bar; the checks made when the bar goes and on arrival now ignore them.
+  - At the end of a swipe the Left Wing faded out (0.2 s) while the native bar vanishes at once; it now vanishes with it (it still fades when the bar slides up after a reveal).
+  - Asking the front app where its menus end could block Wingbar for ~300 ms with a slow app, delaying everything else; that's now read in the background.
+  Measured after: 0–94 ms across 6 arrivals (was 500–850 ms).
+
 ## 0.4.0: 2026-12-20
 
 ### Added

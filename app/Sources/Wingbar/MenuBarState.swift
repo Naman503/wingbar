@@ -8,21 +8,39 @@ enum MenuBarState {
     /// so the Left Wing doesn't vanish for a second.
     private static var lastMenusMaxX = [pid_t: CGFloat]()
 
-    /// Right edge of the frontmost app's menus (File, Edit, …), or nil if unknown.
+    /// Called on the main thread when a background read finds a new width for
+    /// the front app's menus.
+    static var onMenusMaxXChange: (() -> Void)?
+    private static var reading = Set<pid_t>()
+
+    /// Right edge of the frontmost app's menus (File, Edit, …), or nil if not
+    /// known yet. Never waits on the app: asking a busy app over accessibility
+    /// can take 200 ms, which held up everything else (a Space change, the
+    /// Left Wing hiding). The answer is read in the background and reported
+    /// through `onMenusMaxXChange`; until then the last known value is used.
     static func appMenusMaxX() -> CGFloat? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         // Our own menus can't be read through accessibility from our main thread
         // (it would be answering itself), so measure them from their titles.
         if app.processIdentifier == getpid() { return ownMenusMaxX() }
         guard AXIsProcessTrusted() else { return nil }
-        if let width = readMenusMaxX(app.processIdentifier) {
-            lastMenusMaxX[app.processIdentifier] = width
-            return width
+        let pid = app.processIdentifier
+        if !reading.contains(pid) {
+            reading.insert(pid)
+            Task.detached(priority: .userInitiated) {
+                let width = readMenusMaxX(pid)
+                await MainActor.run {
+                    reading.remove(pid)
+                    guard let width, width != lastMenusMaxX[pid] else { return }
+                    lastMenusMaxX[pid] = width
+                    onMenusMaxXChange?()
+                }
+            }
         }
-        return lastMenusMaxX[app.processIdentifier]
+        return lastMenusMaxX[pid]
     }
 
-    private static func readMenusMaxX(_ pid: pid_t) -> CGFloat? {
+    nonisolated private static func readMenusMaxX(_ pid: pid_t) -> CGFloat? {
         let app = NSRunningApplication(processIdentifier: pid)
         guard app != nil else { return nil }
         let element = AXUIElementCreateApplication(pid)
@@ -85,7 +103,9 @@ enum MenuBarState {
         (window[kCGWindowOwnerName as String] as? String) == "Dock"
     }
 
-    static func statusIconsDrawn() -> Bool {
+    /// - Parameter countingTransitionCopies: false right after a Space change,
+    ///   when the Dock's copies from the swipe can still be on screen.
+    static func statusIconsDrawn(countingTransitionCopies: Bool = true) -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
         let own = getpid()
@@ -94,6 +114,7 @@ enum MenuBarState {
             // The Dock's copies count here: during a swipe between full-screen apps,
             // the bar macOS shows IS those copies.
             guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
+                  countingTransitionCopies || !isTransitionCopy(w),
                   (w[kCGWindowLayer as String] as? Int) == statusLevel,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
             // A status icon: at the very top, bar height, icon width (overlays other
@@ -159,7 +180,7 @@ enum MenuBarState {
         return (value as? Bool) ?? false
     }
 
-    private static func frame(_ element: AXUIElement) -> CGRect? {
+    nonisolated private static func frame(_ element: AXUIElement) -> CGRect? {
         var p: CFTypeRef?, s: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &p) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &s) == .success else { return nil }

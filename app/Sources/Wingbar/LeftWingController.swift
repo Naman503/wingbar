@@ -109,6 +109,8 @@ final class LeftWingController {
 
     func start() {
         let center = NSWorkspace.shared.notificationCenter
+        // The front app's menu width arrives in the background; lay out again then.
+        MenuBarState.onMenusMaxXChange = { [weak self] in self?.tick() }
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated {
@@ -484,13 +486,26 @@ final class LeftWingController {
             // filled right now, before the first reveal.
             replaceFullScreenPanels()
         }
-        menuBarVisible = MenuBarState.statusIconsDrawn()
+        // The swipe has ended: the Dock's copies of the old bar may linger a
+        // moment, and must not count as this Space's bar.
+        menuBarVisible = MenuBarState.statusIconsDrawn(countingTransitionCopies: false)
         rebuild(fade: false)
         Diag.log("wing.log", "Space changed (\(source)); bar \(hiddenHere ? "hidden" : "showing") here; "
             + "Left Wing \(targets[ObjectIdentifier(wingPanel)] ?? 0 > 0 ? "shown" : "hidden") in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-        // A desktop whose bar isn't drawn yet (rare): look again quickly for a moment.
+        // Settle quickly instead of waiting for the 1 s check: a desktop whose bar
+        // isn't drawn yet, or the bar going away on arrival in full screen.
         settleTimer?.invalidate()
-        if !hiddenHere, !menuBarVisible {
+        if hiddenHere {
+            let until = Date().addingTimeInterval(0.4)
+            settleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self, self.autoHiding, Date() < until else { return timer.invalidate() }
+                    // Leftover copies don't count; a real reveal (pointer at the top) does.
+                    let drawn = MenuBarState.statusIconsDrawn(countingTransitionCopies: false)
+                    if drawn != self.menuBarVisible { self.setMenuBarVisible(drawn, fade: false) }
+                }
+            }
+        } else if !menuBarVisible {
             let until = Date().addingTimeInterval(2)
             settleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
@@ -503,6 +518,10 @@ final class LeftWingController {
 
     private func replaceFullScreenPanels() {
         for panel in [fullScreenWing, fullScreenGap] {
+            // Transparent first: a window still in the finishing swipe animation
+            // stays on screen ~0.5 s after being ordered out, but its opacity
+            // applies at once.
+            panel.alphaValue = 0
             panel.orderOut(nil)
             signatures[ObjectIdentifier(panel)] = nil
             targets[ObjectIdentifier(panel)] = nil
@@ -577,21 +596,24 @@ final class LeftWingController {
         if barCheckShowing == false, barCheck?.isValid == true { return }
         barCheck?.invalidate()
         barCheckShowing = false
+        // The bar's windows going away ends a swipe too, when the Dock's copies of
+        // the old bar linger for a moment: those don't count as the bar here.
         var tries = 0
-        confirmBar()
+        confirmBar(countingTransitionCopies: false)
         guard menuBarVisible else { return }
         barCheck = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 tries += 1
                 guard let self, self.menuBarVisible, tries <= 6 else { return timer.invalidate() }
-                self.confirmBar()
+                self.confirmBar(countingTransitionCopies: false)
             }
         }
     }
 
-    private func confirmBar() {
-        let drawn = MenuBarState.statusIconsDrawn()
-        if drawn != menuBarVisible { setMenuBarVisible(drawn) }
+    private func confirmBar(countingTransitionCopies: Bool = true) {
+        let drawn = MenuBarState.statusIconsDrawn(countingTransitionCopies: countingTransitionCopies)
+        // At the end of a swipe the native bar is gone at once (no slide): so is the Left Wing.
+        if drawn != menuBarVisible { setMenuBarVisible(drawn, fade: Date() < swipeUntil || !autoHiding ? false : nil) }
     }
 
     private func keepPanelsOnActiveSpace() {
@@ -628,7 +650,8 @@ final class LeftWingController {
         keepPanelsOnActiveSpace()
     }
 
-    private func setMenuBarVisible(_ visible: Bool) {
+    /// `fade`: nil = fade in full screen (the bar slides), false = at once.
+    private func setMenuBarVisible(_ visible: Bool, fade: Bool? = nil) {
         let appeared = visible && !menuBarVisible
         if autoHiding, visible != menuBarVisible, let screen = NSScreen.screens.first {
             let fromTop = Int(screen.frame.maxY - NSEvent.mouseLocation.y)
@@ -643,7 +666,7 @@ final class LeftWingController {
         // In full screen the Left Wing fades with the bar sliding in and out; on a
         // desktop it simply follows.
         let t0 = Date()
-        applyVisibility(fade: autoHiding)
+        applyVisibility(fade: fade ?? autoHiding)
         if appeared, autoHiding, let willShowAt, t0.timeIntervalSince(willShowAt) > 0.06 {
             let signal = "\(Int(t0.timeIntervalSince(willShowAt) * 1000)) ms after the window server's signal (slow)"
             Diag.log("wing.log", "reveal: seen \(signal); showing took \(Int(Date().timeIntervalSince(t0) * 1000)) ms; panel on screen before: \(fullScreenWing.isVisible), on this Space: \(fullScreenWing.isOnActiveSpace)")

@@ -5,8 +5,8 @@ for line in open(sys.argv[1] if len(sys.argv)>1 else 'run.csv'):
     if p[1]=='MARK': marks.append((float(p[0]),p[2])); continue
     t,sid,st,bar,py=float(p[0]),int(p[1]),int(p[2]),int(p[3]),int(p[4])
     wins=[w.split(':') for w in p[5].split()] if len(p)>5 and p[5] else []
-    W=any(int(w)>30 and float(a)>0.5 for w,a,x in wins)
-    G=any(int(w)<=30 and float(a)>0.5 for w,a,x in wins)
+    W=any(int(w)>30 and float(a)>0.5 for w,a,x,*_ in wins)
+    G=any(int(w)<=30 and float(a)>0.5 for w,a,x,*_ in wins)
     rows.append((t,sid,st,bar,py,W,G))
 def edges(i):
     out=[]; prev=None
@@ -53,7 +53,7 @@ for col,name in ((5,'wing'),(6,'gap')):
         bad = r[col] and not r[3]
         if bad and run is None: run=r[0]
         if not bad and run is not None:
-            if r[0]-run>0.25: print(f"{run:7.2f}   GHOST {name}: shown without the bar for {int((r[0]-run)*1000)} ms")
+            if r[0]-run>0.03: print(f"{run:7.2f}   GHOST {name}: shown without the bar for {int((r[0]-run)*1000)} ms")
             run=None
 # missing: bar shown >0.6s on a Space but wing never shown in that stretch
 print("marks:", " | ".join(f"{t:.1f} {m}" for t,m in marks if not m.startswith("event")))

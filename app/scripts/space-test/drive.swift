@@ -25,7 +25,7 @@ func sample() {
     let owner = w[kCGWindowOwnerName as String] as? String ?? ""
     if owner == "Wingbar" {
       let a = (w[kCGWindowAlpha as String] as? Double) ?? 0
-      wing.append(String(format: "%d:%.2f:%d", Int(b["Width"]!), a, Int(b["X"]!)))
+      wing.append(String(format: "%d:%.2f:%d:%d", Int(b["Width"]!), a, Int(b["X"]!), (w[kCGWindowNumber as String] as? Int) ?? 0))
     } else if (b["Height"] ?? 0) < 60 { bar = 1 }
   }
   let (sid, stype) = currentSpace()
