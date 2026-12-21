@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.4.3: 2026-12-22
+
+### Fixed
+- **The Left Wing flashed for a frame or two when going from a desktop into a full-screen app.** Four causes, each found with the Space test (now flagging anything over 12 ms):
+  - Arriving in a full-screen app, macOS draws its bar for a frame before hiding it, and says so; that no longer counts as the bar showing unless the pointer is up at the top.
+  - Wingbar's regular check could notice the new Space before its notification and switch to full-screen mode with the desktop's bar state, showing the Left Wing left on that Space from last time; it now handles the Space change fully right then.
+  - The same check counted the Dock's leftover swipe copies as the bar.
+  - A brand-new window is drawn for a frame before its transparency applies; new Left Wing windows are now put on screen out of sight first.
+  Measured: no showing without the bar on any arrival in a full-screen app (7 arrivals, 12 ms threshold).
+
 ## 0.4.2: 2026-12-22
 
 ### Fixed

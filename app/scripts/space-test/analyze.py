@@ -53,7 +53,7 @@ for col,name in ((5,'wing'),(6,'gap')):
         bad = r[col] and not r[3]
         if bad and run is None: run=r[0]
         if not bad and run is not None:
-            if r[0]-run>0.03: print(f"{run:7.2f}   GHOST {name}: shown without the bar for {int((r[0]-run)*1000)} ms")
+            if r[0]-run>0.012: print(f"{run:7.2f}   GHOST {name}: shown without the bar for {int((r[0]-run)*1000)} ms")
             run=None
 # missing: bar shown >0.6s on a Space but wing never shown in that stretch
 print("marks:", " | ".join(f"{t:.1f} {m}" for t,m in marks if not m.startswith("event")))

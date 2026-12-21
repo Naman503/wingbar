@@ -415,7 +415,17 @@ final class LeftWingController {
         if (keepOnScreen || alpha > 0), !panel.isVisible {
             panel.alphaValue = 0
             targets[key] = 0
+            // The window server draws a newly ordered window for a frame before
+            // its transparency applies (a measured ~20 ms flash on arriving in a
+            // full-screen app), so put it on screen out of sight first.
+            let frame = panel.frame
+            panel.setFrameOrigin(NSPoint(x: frame.minX, y: (NSScreen.screens.first?.frame.minY ?? 0) - frame.height - 200))
             panel.orderFrontRegardless()
+            if alpha == 0 {
+                DispatchQueue.main.async { [weak panel] in panel?.setFrameOrigin(frame.origin) }
+            } else {
+                panel.setFrameOrigin(frame.origin)
+            }
         }
         guard targets[key] != alpha else { return }
         targets[key] = alpha
@@ -489,6 +499,10 @@ final class LeftWingController {
         // The swipe has ended: the Dock's copies of the old bar may linger a
         // moment, and must not count as this Space's bar.
         menuBarVisible = MenuBarState.statusIconsDrawn(countingTransitionCopies: false)
+        // Arriving in a full-screen app, macOS draws its bar for a frame or two
+        // before hiding it. Unless the pointer is up at the top (a real reveal),
+        // that isn't the bar showing.
+        if hiddenHere, !pointerNearTop { menuBarVisible = false }
         rebuild(fade: false)
         Diag.log("wing.log", "Space changed (\(source)); bar \(hiddenHere ? "hidden" : "showing") here; "
             + "Left Wing \(targets[ObjectIdentifier(wingPanel)] ?? 0 > 0 ? "shown" : "hidden") in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
@@ -501,7 +515,7 @@ final class LeftWingController {
                 MainActor.assumeIsolated {
                     guard let self, self.autoHiding, Date() < until else { return timer.invalidate() }
                     // Leftover copies don't count; a real reveal (pointer at the top) does.
-                    let drawn = MenuBarState.statusIconsDrawn(countingTransitionCopies: false)
+                    let drawn = MenuBarState.statusIconsDrawn(countingTransitionCopies: false) && self.pointerNearTop
                     if drawn != self.menuBarVisible { self.setMenuBarVisible(drawn, fade: false) }
                 }
             }
@@ -528,6 +542,10 @@ final class LeftWingController {
         }
         fullScreenWing = BarPanel(level: .statusBar, ownSpaceOnly: true)
         fullScreenGap = BarPanel(level: .statusBar, ownSpaceOnly: true)
+        // Start invisible, so a new panel can never flash up at full strength for
+        // a frame before its opacity is set.
+        fullScreenWing.alphaValue = 0
+        fullScreenGap.alphaValue = 0
     }
 
     /// The window server says a hidden bar is about to slide down: look at a high
@@ -565,8 +583,16 @@ final class LeftWingController {
     /// (one per bar window) needs only one check.
     private var barCheckShowing: Bool?
 
+    /// The pointer is where a full-screen reveal starts (or near it).
+    private var pointerNearTop: Bool {
+        guard let screen = NSScreen.screens.first else { return true }
+        return screen.frame.maxY - NSEvent.mouseLocation.y <= 60
+    }
+
     private func barWindowShown() {
         guard !menuBarVisible else { return }
+        // The brief bar macOS draws on arriving in a full-screen app (see spaceDidChange).
+        if autoHiding, Date().timeIntervalSince(lastSpaceChangeAt) < 0.4, !pointerNearTop { return }
         if barCheckShowing == true, barCheck?.isValid == true { return }
         barCheck?.invalidate()
         barCheckShowing = true
@@ -622,10 +648,23 @@ final class LeftWingController {
     }
 
     private func tick() {
+        // The kind of Space changed before its notification arrived: handle the
+        // change now, fully (it replaces this Space's Left Wing and settles the
+        // bar), rather than switching mode with the old Space's bar state.
+        if let fullScreen = MenuBarState.spaceIsFullScreen(),
+           (fullScreen || UserDefaults.standard.bool(forKey: "_HIHideMenuBar")) != autoHiding,
+           Date().timeIntervalSince(lastSpaceChangeAt) > 0.5 {
+            return spaceDidChange(source: "Space type")
+        }
         let maxX = MenuBarState.appMenusMaxX()
         // A shown menu bar always has some icon drawn (the clock at least); none
         // drawn means it's hidden, whatever the front app says about full screen.
-        let drawn = MenuBarState.statusIconsDrawn()
+        // In full screen, outside a swipe, the Dock's leftover copies don't count;
+        // just after arriving, neither does the brief bar macOS draws then (only
+        // a pointer at the top reveals it).
+        let arriving = autoHiding && Date().timeIntervalSince(lastSpaceChangeAt) < 0.4 && !pointerNearTop
+        let drawn = arriving ? false
+            : MenuBarState.statusIconsDrawn(countingTransitionCopies: !autoHiding || Date() < swipeUntil)
         // Just after a Space change macOS still reports the old front app (full
         // screen or not), so trust what was decided at the change for a moment.
         // (Only needed when the window server can't say which kind of Space this is.)
