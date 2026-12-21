@@ -10,3 +10,8 @@
   drawn), applied by `applyVisibility()`; both Left Wings always hold the icons. Bar shown/hidden comes from
   window-server events 815/816 on the menu bar's windows; Space changes from 1401 (end of a swipe). Timers
   are only a backup. See `WindowServerEvents.swift`.
+- **During Space swipes the Dock draws copies of Wingbar's own panels** at the menu bar's level (owner "Dock").
+  They are not the menu bar: never count them, in the app or in the test. Between full-screen apps macOS shows
+  no status icons at all. In full screen "the bar is showing" means `MenuBarState.barInPlace()`.
+- After restarting Wingbar, visit a desktop before testing full screen: it has no icons to show until it has
+  scanned a visible bar, so a "nothing appeared" result would mean nothing.

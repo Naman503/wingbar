@@ -56,4 +56,8 @@ for col,name in ((5,'wing'),(6,'gap')):
             if r[0]-run>0.012: print(f"{run:7.2f}   GHOST {name}: shown without the bar for {int((r[0]-run)*1000)} ms")
             run=None
 # missing: bar shown >0.6s on a Space but wing never shown in that stretch
+inswipe=[r for r in rows if r[5] or r[6]]
+fs=[r for r in rows if r[2]==4]
+bad=[r for r in fs if (r[5] or r[6]) and not r[3]]
+print(f"full screen: {len(fs)} samples, Left Wing or gap icon on without the real bar in {len(bad)}")
 print("marks:", " | ".join(f"{t:.1f} {m}" for t,m in marks if not m.startswith("event")))

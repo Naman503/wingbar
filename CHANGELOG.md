@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.4: 2026-12-22
+
+### Fixed
+- **The Left Wing appeared for up to a second during swipes in full screen**: between two full-screen apps, and on a swipe that bounces back at the end of the row. macOS shows no menu bar icons then. Wingbar was seeing the Dock's animation copies of its own Left Wing and taking them for the menu bar. In full screen it now shows only when the real menu bar is in its place, and a swipe never brings it up.
+- The Space test made the same mistake, so 0.3.0 to 0.4.3 passed it wrongly. It no longer counts those copies, and it can now make a swipe that bounces back (`BR` / `BL`).
+
 ## 0.4.3: 2026-12-22
 
 ### Fixed

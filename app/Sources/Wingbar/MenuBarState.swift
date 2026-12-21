@@ -103,23 +103,36 @@ enum MenuBarState {
         (window[kCGWindowOwnerName as String] as? String) == "Dock"
     }
 
-    /// - Parameter countingTransitionCopies: false right after a Space change,
-    ///   when the Dock's copies from the swipe can still be on screen.
-    static func statusIconsDrawn(countingTransitionCopies: Bool = true) -> Bool {
+    /// Whether any status icon is drawn this instant, i.e. the bar is showing
+    /// (or sliding with its desktop during a swipe).
+    static func statusIconsDrawn() -> Bool { !statusIconFrames().isEmpty }
+
+    /// Whether the bar is showing in its place, not sliding past with a desktop:
+    /// its rightmost icon (the clock) is at the screen's right edge. In full
+    /// screen only this counts as the bar being there.
+    static func barInPlace() -> Bool {
+        guard let right = statusIconFrames().map(\.maxX).max(), let screen = NSScreen.screens.first else { return false }
+        return abs(right - screen.frame.width) < 40
+    }
+
+    /// Frames of the status icons drawn right now. Leaves out Wingbar's own
+    /// panels and the Dock's copies of them: while Spaces are swiped the Dock
+    /// draws a copy of each desktop's Left Wing at this same level and size, and
+    /// taking those for the bar made Wingbar react to its own reflection. (Between
+    /// two full-screen apps macOS shows no status icons at all.)
+    private static func statusIconFrames() -> [CGRect] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
         let own = getpid()
-        return list.contains { w in
-            // Wingbar's own Left Wing panel sits at this level too; it doesn't count.
-            // The Dock's copies count here: during a swipe between full-screen apps,
-            // the bar macOS shows IS those copies.
-            guard (w[kCGWindowOwnerPID as String] as? Int32) != own,
-                  countingTransitionCopies || !isTransitionCopy(w),
+        return list.compactMap { w in
+            guard (w[kCGWindowOwnerPID as String] as? Int32) != own, !isTransitionCopy(w),
                   (w[kCGWindowLayer as String] as? Int) == statusLevel,
-                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
-            // A status icon: at the very top, bar height, icon width (overlays other
-            // apps put at this level, like a reading bar, are wider).
-            return b["Y"] == 0 && (b["Height"] ?? 0) < 60 && (b["Height"] ?? 0) >= 20 && (b["Width"] ?? 0) <= 400
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  let x = b["X"], b["Y"] == 0, let width = b["Width"], let height = b["Height"],
+                  // At the very top, bar height, icon width (overlays other apps
+                  // put at this level, like a reading bar, are wider).
+                  height < 60, height >= 20, width <= 400 else { return nil }
+            return CGRect(x: x, y: 0, width: width, height: height)
         }
     }
 

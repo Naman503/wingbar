@@ -496,9 +496,7 @@ final class LeftWingController {
             // filled right now, before the first reveal.
             replaceFullScreenPanels()
         }
-        // The swipe has ended: the Dock's copies of the old bar may linger a
-        // moment, and must not count as this Space's bar.
-        menuBarVisible = MenuBarState.statusIconsDrawn(countingTransitionCopies: false)
+        menuBarVisible = barShowing
         // Arriving in a full-screen app, macOS draws its bar for a frame or two
         // before hiding it. Unless the pointer is up at the top (a real reveal),
         // that isn't the bar showing.
@@ -514,8 +512,8 @@ final class LeftWingController {
             settleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
                     guard let self, self.autoHiding, Date() < until else { return timer.invalidate() }
-                    // Leftover copies don't count; a real reveal (pointer at the top) does.
-                    let drawn = MenuBarState.statusIconsDrawn(countingTransitionCopies: false) && self.pointerNearTop
+                    // Only a real reveal (pointer at the top) shows it this early.
+                    let drawn = self.barShowing && self.pointerNearTop
                     if drawn != self.menuBarVisible { self.setMenuBarVisible(drawn, fade: false) }
                 }
             }
@@ -593,14 +591,18 @@ final class LeftWingController {
         guard !menuBarVisible else { return }
         // The brief bar macOS draws on arriving in a full-screen app (see spaceDidChange).
         if autoHiding, Date().timeIntervalSince(lastSpaceChangeAt) < 0.4, !pointerNearTop { return }
+        // Not a reveal by the pointer: a swipe between Spaces, or one that bounces
+        // back at the end of the row. This Space's bar stays hidden all through it,
+        // so the Left Wing does too (and scans wait: positions are mid-slide). A
+        // bar shown some other way (the keyboard) is picked up by the 1 s check.
+        if autoHiding, !pointerNearTop {
+            swipeUntil = Date().addingTimeInterval(1.5)
+            return
+        }
+        swipeUntil = .distantPast // a real reveal: nothing to wait for
         if barCheckShowing == true, barCheck?.isValid == true { return }
         barCheck?.invalidate()
         barCheckShowing = true
-        if autoHiding, let screen = NSScreen.screens.first, screen.frame.maxY - NSEvent.mouseLocation.y > 60 {
-            // Not a reveal by the pointer: the bar comes with a swipe to another
-            // Space. Show the Left Wing with it (it slides along with this Space).
-            swipeUntil = Date().addingTimeInterval(2)
-        }
         // The bar is drawn ~12 ms after this signal; show the Left Wing once it
         // is, so a window that isn't the bar can never bring it up.
         var tries = 0
@@ -622,22 +624,26 @@ final class LeftWingController {
         if barCheckShowing == false, barCheck?.isValid == true { return }
         barCheck?.invalidate()
         barCheckShowing = false
-        // The bar's windows going away ends a swipe too, when the Dock's copies of
-        // the old bar linger for a moment: those don't count as the bar here.
         var tries = 0
-        confirmBar(countingTransitionCopies: false)
+        confirmBar()
         guard menuBarVisible else { return }
         barCheck = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 tries += 1
                 guard let self, self.menuBarVisible, tries <= 6 else { return timer.invalidate() }
-                self.confirmBar(countingTransitionCopies: false)
+                self.confirmBar()
             }
         }
     }
 
-    private func confirmBar(countingTransitionCopies: Bool = true) {
-        let drawn = MenuBarState.statusIconsDrawn(countingTransitionCopies: countingTransitionCopies)
+    /// The menu bar is showing on this Space: in full screen, only once it's in
+    /// its place (not sliding past with a desktop being swiped).
+    private var barShowing: Bool {
+        autoHiding ? MenuBarState.barInPlace() : MenuBarState.statusIconsDrawn()
+    }
+
+    private func confirmBar() {
+        let drawn = barShowing
         // At the end of a swipe the native bar is gone at once (no slide): so is the Left Wing.
         if drawn != menuBarVisible { setMenuBarVisible(drawn, fade: Date() < swipeUntil || !autoHiding ? false : nil) }
     }
@@ -659,12 +665,10 @@ final class LeftWingController {
         let maxX = MenuBarState.appMenusMaxX()
         // A shown menu bar always has some icon drawn (the clock at least); none
         // drawn means it's hidden, whatever the front app says about full screen.
-        // In full screen, outside a swipe, the Dock's leftover copies don't count;
-        // just after arriving, neither does the brief bar macOS draws then (only
-        // a pointer at the top reveals it).
+        // Just after arriving in full screen, the brief bar macOS draws then
+        // doesn't count (only a pointer at the top reveals it).
         let arriving = autoHiding && Date().timeIntervalSince(lastSpaceChangeAt) < 0.4 && !pointerNearTop
-        let drawn = arriving ? false
-            : MenuBarState.statusIconsDrawn(countingTransitionCopies: !autoHiding || Date() < swipeUntil)
+        let drawn = !arriving && !(autoHiding && Date() < swipeUntil) && barShowing
         // Just after a Space change macOS still reports the old front app (full
         // screen or not), so trust what was decided at the change for a moment.
         // (Only needed when the window server can't say which kind of Space this is.)
@@ -763,7 +767,7 @@ final class LeftWingController {
                 Timer.scheduledTimer(withTimeInterval: 1.1, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated {
                         guard let self, self.autoHiding, let left = self.pointerLeftAt,
-                              Date().timeIntervalSince(left) >= 1, MenuBarState.statusIconsDrawn() else { return }
+                              Date().timeIntervalSince(left) >= 1, self.barShowing else { return }
                         self.pointerLeftAt = nil
                         self.applyVisibility(fade: false)
                     }
@@ -781,7 +785,7 @@ final class LeftWingController {
             pointerLeftAt = nil
             return stopRevealTimer()
         }
-        let drawn = MenuBarState.statusIconsDrawn()
+        let drawn = barShowing
         if !drawn, pointerLeftAt != nil { pointerLeftAt = nil }
         if drawn != menuBarVisible { setMenuBarVisible(drawn) }
         // The pointer left but the bar stayed (a menu opened, or macOS kept it): show again.
@@ -816,7 +820,7 @@ final class LeftWingController {
             guard generation > appliedGeneration else { return }
             // With the bar hidden, every icon reads as "not drawn"; keep the last
             // scan taken while it showed.
-            if !MenuBarState.statusIconsDrawn() { return }
+            if !barShowing { return }
             let firstScan = appliedGeneration == 0
             appliedGeneration = generation
             scan = result

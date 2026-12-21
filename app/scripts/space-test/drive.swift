@@ -26,7 +26,8 @@ func sample() {
     if owner == "Wingbar" {
       let a = (w[kCGWindowAlpha as String] as? Double) ?? 0
       wing.append(String(format: "%d:%.2f:%d:%d", Int(b["Width"]!), a, Int(b["X"]!), (w[kCGWindowNumber as String] as? Int) ?? 0))
-    } else if (b["Height"] ?? 0) < 60 { bar = 1 }
+    } else if owner != "Dock", (b["Height"] ?? 0) < 60, (b["Width"] ?? 0) <= 400 { bar = 1 }
+    // (The Dock's windows here are copies of Wingbar's own panels, not the bar.)
   }
   let (sid, stype) = currentSpace()
   let py = Int(screen.maxY - NSEvent.mouseLocation.y)
@@ -47,6 +48,28 @@ func key(_ code: CGKeyCode) {
   }
   let ctrlUp = CGEvent(keyboardEventSource: src, virtualKey: 59, keyDown: false)!; ctrlUp.flags = []
   ctrlUp.post(tap: .cghidEventTap)
+}
+/// A three-finger swipe `dir` (+1 = towards the Space on the right) that goes
+/// part way and is cancelled, so the Dock bounces back. Private event fields.
+func bounce(_ dir: Double) {
+  func post(_ phase: Int64, _ progress: Double) {
+    let e = CGEvent(source: nil)!
+    let f = { (n: UInt32) in CGEventField(rawValue: n)! }
+    e.setIntegerValueField(f(55), value: 30)   // dock control
+    e.setIntegerValueField(f(110), value: 23)  // dock swipe
+    e.setIntegerValueField(f(132), value: phase)
+    e.setIntegerValueField(f(134), value: phase)
+    e.setIntegerValueField(f(123), value: 1)   // horizontal
+    e.setIntegerValueField(f(165), value: 1)
+    e.setDoubleValueField(f(124), value: progress)
+    e.setIntegerValueField(f(135), value: Int64(Float(progress).bitPattern))
+    let g = CGEvent(source: nil)!; g.setIntegerValueField(f(55), value: 29)
+    e.post(tap: .cgSessionEventTap); g.post(tap: .cgSessionEventTap)
+  }
+  post(1, 0)
+  for i in 1...20 { post(2, dir * 0.015 * Double(i)); usleep(16000) }
+  for i in stride(from: 20, through: 0, by: -2) { post(2, dir * 0.015 * Double(i)); usleep(16000) }
+  post(8, 0)
 }
 func moveTo(_ y: CGFloat, steps: Int = 12) {
   let x: CGFloat = screen.midX - 300
@@ -83,6 +106,7 @@ let plan = CommandLine.arguments.dropFirst()
 moveTo(400); pause(1.0)
 for step in plan {
   mark("switch \(step)")
+  if step == "BR" || step == "BL" { bounce(step == "BR" ? 1 : -1); pause(1.2); continue }
   key(step == "L" ? 123 : 124)
   pause(1.4)
   let (_, type) = currentSpace()
