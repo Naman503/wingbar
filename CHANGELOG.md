@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.2: 2026-12-22
+
+### Fixed
+- **The Left Wing still flashed for a few frames after switching between full-screen apps.** The full-screen Left Wing was set to appear on every Space, so at the end of a swipe it showed up on the new Space until Wingbar hid it (30–94 ms). Each full-screen Left Wing now belongs only to its own full-screen Space (Wingbar already makes a fresh one per Space), so it stays behind when you leave: no race left to lose. Measured: no linger on any of 10 full-screen arrivals.
+
 ## 0.4.1: 2026-12-22
 
 ### Fixed

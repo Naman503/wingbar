@@ -20,14 +20,14 @@ final class LeftWingController {
     /// drawn, when you swipe back, exactly like the native icons) and one for
     /// revealing the bar in a full-screen app. `wingPanel` is the one in use.
     private let desktopWing = BarPanel(level: .statusBar, desktopsOnly: true)
-    private var fullScreenWing = BarPanel(level: .statusBar)
+    private var fullScreenWing = BarPanel(level: .statusBar, ownSpaceOnly: true)
     private var wingPanel: BarPanel { autoHiding ? fullScreenWing : desktopWing }
     private let notchPanel = BarPanel(level: .statusBar)
     /// Draws icons macOS leaves undrawn in their own slot right of the notch
     /// (it skips the first slot past the notch when it's too close), so the
     /// right side has no hole.
     private let desktopGap = BarPanel(level: .statusBar, desktopsOnly: true)
-    private var fullScreenGap = BarPanel(level: .statusBar)
+    private var fullScreenGap = BarPanel(level: .statusBar, ownSpaceOnly: true)
     private var gapPanel: BarPanel { autoHiding ? fullScreenGap : desktopGap }
     private var signatures: [ObjectIdentifier: String] = [:]
     private let overflowPanel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
@@ -526,8 +526,8 @@ final class LeftWingController {
             signatures[ObjectIdentifier(panel)] = nil
             targets[ObjectIdentifier(panel)] = nil
         }
-        fullScreenWing = BarPanel(level: .statusBar)
-        fullScreenGap = BarPanel(level: .statusBar)
+        fullScreenWing = BarPanel(level: .statusBar, ownSpaceOnly: true)
+        fullScreenGap = BarPanel(level: .statusBar, ownSpaceOnly: true)
     }
 
     /// The window server says a hidden bar is about to slide down: look at a high

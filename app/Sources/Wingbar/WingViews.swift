@@ -8,12 +8,15 @@ class BarPanel: NSPanel {
     /// bar (exactly like the native icons) and it's simply absent over full-screen
     /// apps. Otherwise it's on every Space, full-screen ones included, and stays
     /// put during swipes (for revealing the bar in full screen, and popups).
-    init(level: NSWindow.Level, desktopsOnly: Bool = false) {
+    /// `ownSpaceOnly`: lives only on the Space it's first shown on (a full-screen
+    /// app's), so leaving that Space leaves it behind: it can't show up on the
+    /// next Space for even a frame, whatever the timing of Wingbar's reaction.
+    init(level: NSWindow.Level, desktopsOnly: Bool = false, ownSpaceOnly: Bool = false) {
         self.perSpace = false
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         self.level = level
-        collectionBehavior = desktopsOnly
-            ? [.canJoinAllSpaces, .ignoresCycle, .fullScreenNone]
+        collectionBehavior = desktopsOnly ? [.canJoinAllSpaces, .ignoresCycle, .fullScreenNone]
+            : ownSpaceOnly ? [.ignoresCycle, .fullScreenAuxiliary]
             : [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         backgroundColor = .clear
         isOpaque = false
