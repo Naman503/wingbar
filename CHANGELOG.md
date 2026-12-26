@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **Screenshots under the notch** (off by default; Settings › Screenshots). Each new screenshot is saved at once, copied, and shown under the notch for a few seconds. Rest the pointer on the notch to see the recent ones: drag one anywhere, click to copy, or mark it up or move it to the Trash. While it's on, the notch opens screenshots instead of the hidden icons.
+- **Screenshots under the notch** (off by default; Settings › Screenshots). Each new screenshot is saved at once, copied, and shown under the notch for a few seconds. Rest the pointer on the notch to see the recent ones: drag one anywhere, click to copy, or mark it up or move it to the Trash. While it's on, the notch opens screenshots instead of the hidden icons. The shelf grows out of the notch and folds back into it, and keeps still when Reduce Motion is on.
 
 ## 0.4.4: 2026-12-22
 

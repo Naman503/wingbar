@@ -62,6 +62,12 @@ protocol ShelfTileDelegate: AnyObject {
     func shelfDragEnded(dropped: Bool)
 }
 
+/// What the notch opens onto; its parts arrive one after another.
+@MainActor
+protocol ShelfContent: NSView {
+    func animateIn()
+}
+
 final class ShelfButton: NSButton {
     private var run: (() -> Void)?
 
@@ -85,8 +91,8 @@ final class ShelfButton: NSButton {
 
 /// One screenshot: drag it out, click to copy, or use the buttons shown on hover.
 final class ShelfTile: NSView, NSDraggingSource {
-    static let pictureHeight: CGFloat = 84
-    static let size = NSSize(width: 132, height: pictureHeight + 20)
+    static let pictureHeight: CGFloat = 94
+    static let size = NSSize(width: 148, height: pictureHeight + 20)
 
     weak var delegate: ShelfTileDelegate?
     private(set) var shot: Screenshot?
@@ -97,6 +103,7 @@ final class ShelfTile: NSView, NSDraggingSource {
     private var buttons: NSView?
     private var loading: Operation?
     private var isPressed = false
+    private var badge: NSView?
     private var pressedAt = NSPoint.zero
     private var note: Task<Void, Never>?
 
@@ -105,7 +112,8 @@ final class ShelfTile: NSView, NSDraggingSource {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.size.width, height: hasCaption ? Self.size.height : Self.pictureHeight))
         wantsLayer = true
         picture.wantsLayer = true
-        picture.layer?.cornerRadius = 7
+        picture.layer?.cornerRadius = 9
+        picture.layer?.cornerCurve = .continuous
         picture.layer?.masksToBounds = true
         picture.layer?.contentsGravity = .resizeAspectFill
         picture.layer?.backgroundColor = NSColor(white: 0.16, alpha: 1).cgColor
@@ -159,6 +167,8 @@ final class ShelfTile: NSView, NSDraggingSource {
         loading = nil
         shot = nil
         picture.layer?.contents = nil
+        badge?.removeFromSuperview()
+        badge = nil
         hideButtons()
     }
 
@@ -175,6 +185,9 @@ final class ShelfTile: NSView, NSDraggingSource {
 
     func showButtons() {
         guard buttons == nil, let shot else { return }
+        // Above its neighbours while it's larger.
+        layer?.zPosition = 1
+        Motion.scale(picture.layer, to: 1.04)
         let bar = NSStackView(views: [
             ShelfButton(symbol: "doc.on.doc", label: "Copy") { [weak self] in self?.copyShot() },
             ShelfButton(symbol: "pencil.tip.crop.circle", label: "Mark up in Preview", size: 13) { [weak self] in self?.delegate?.shelfMarkUp(shot) },
@@ -183,19 +196,22 @@ final class ShelfTile: NSView, NSDraggingSource {
         bar.translatesAutoresizingMaskIntoConstraints = true
         bar.distribution = .fillEqually
         bar.wantsLayer = true
-        bar.layer?.backgroundColor = NSColor(white: 0, alpha: 0.78).cgColor
-        bar.layer?.cornerRadius = 7
-        bar.layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        bar.layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.86).cgColor
+        bar.layer?.cornerRadius = 13
         picture.layer?.borderColor = NSColor.controlAccentColor.cgColor
         picture.layer?.borderWidth = 2
-        bar.frame = NSRect(x: 0, y: Self.pictureHeight - 26, width: bounds.width, height: 26)
+        bar.frame = NSRect(x: (bounds.width - 104) / 2, y: Self.pictureHeight - 32, width: 104, height: 26)
         addSubview(bar, positioned: .above, relativeTo: nil)
         buttons = bar
+        Motion.appear(bar.layer, delay: 0)
     }
 
     private func hideButtons() {
-        buttons?.removeFromSuperview()
+        guard let bar = buttons else { return }
+        bar.removeFromSuperview()
         buttons = nil
+        layer?.zPosition = 0
+        Motion.scale(picture.layer, to: 1)
         picture.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
         picture.layer?.borderWidth = 1
     }
@@ -213,11 +229,13 @@ final class ShelfTile: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {
         isPressed = true
         pressedAt = event.locationInWindow
+        Motion.scale(picture.layer, to: 0.97, response: 0.2)
     }
 
     override func mouseUp(with event: NSEvent) {
         guard isPressed else { return }
         isPressed = false
+        Motion.scale(picture.layer, to: buttons == nil ? 1 : 1.04)
         copyShot()
     }
 
@@ -236,6 +254,7 @@ final class ShelfTile: NSView, NSDraggingSource {
         let at = convert(event.locationInWindow, from: nil)
         item.setDraggingFrame(NSRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), contents: image)
         hideButtons()
+        Motion.scale(picture.layer, to: 1)
         delegate?.shelfDragBegan()
         beginDraggingSession(with: [item], event: event, source: self)
     }
@@ -247,6 +266,31 @@ final class ShelfTile: NSView, NSDraggingSource {
         delegate?.shelfDragEnded(dropped: operation != [])
     }
 
+    /// A round mark that pops up in the middle of the picture, then fades.
+    private func flash(_ symbol: String, _ color: NSColor) {
+        badge?.removeFromSuperview()
+        let mark = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
+            .withSymbolConfiguration(.init(pointSize: 17, weight: .bold))!)
+        mark.contentTintColor = .white
+        mark.frame = NSRect(x: (bounds.width - 38) / 2, y: (Self.pictureHeight - 38) / 2 - (buttons == nil ? 0 : 10), width: 38, height: 38)
+        mark.wantsLayer = true
+        mark.layer?.backgroundColor = color.cgColor
+        mark.layer?.cornerRadius = 19
+        addSubview(mark)
+        badge = mark
+        Motion.appear(mark.layer, delay: 0)
+        Task { [weak self, weak mark] in
+            try? await Task.sleep(for: .seconds(0.9))
+            guard let mark else { return }
+            await NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                mark.animator().alphaValue = 0
+            }
+            mark.removeFromSuperview()
+            if self?.badge === mark { self?.badge = nil }
+        }
+    }
+
     override func accessibilityPerformPress() -> Bool {
         copyShot()
         return true
@@ -254,7 +298,9 @@ final class ShelfTile: NSView, NSDraggingSource {
 
     private func copyShot() {
         guard let shot, let delegate else { return }
-        let text = delegate.shelfCopy(shot) ? "Copied" : "Couldn't copy"
+        let isCopied = delegate.shelfCopy(shot)
+        let text = isCopied ? "Copied" : "Couldn't copy"
+        flash(isCopied ? "checkmark" : "xmark", isCopied ? .systemGreen : .systemRed)
         guard hasCaption else { return }
         note?.cancel()
         caption.stringValue = text
@@ -269,6 +315,10 @@ final class ShelfTile: NSView, NSDraggingSource {
     }
 }
 
+extension ShelfTile {
+    func animateIn(delay: Double) { Motion.appear(layer, delay: delay) }
+}
+
 final class ShelfItem: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("shot")
     var tile: ShelfTile { view as! ShelfTile }
@@ -281,6 +331,9 @@ final class ShelfItem: NSCollectionViewItem {
 
 /// A row that also scrolls with an ordinary mouse wheel.
 final class RowScrollView: NSScrollView {
+    /// The collection view turns its scroll bar back on; the faded ends say enough.
+    override var hasHorizontalScroller: Bool { get { false } set {} }
+
     override func scrollWheel(with event: NSEvent) {
         guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), let document = documentView else { return super.scrollWheel(with: event) }
         let step = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 24)
@@ -291,7 +344,7 @@ final class RowScrollView: NSScrollView {
 }
 
 /// The open shelf: a row of screenshots, newest first, on black like the notch.
-final class ShelfView: NSView, NSCollectionViewDataSource {
+final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
     private let title = NSTextField(labelWithString: "Screenshots")
     private let hint = NSTextField(labelWithString: "")
     private let row = NSCollectionView()
@@ -301,7 +354,10 @@ final class ShelfView: NSView, NSCollectionViewDataSource {
     private(set) var shots: [Screenshot]
     private weak var delegate: ShelfTileDelegate?
 
-    static let margin: CGFloat = 16, gap: CGFloat = 12
+    static let margin: CGFloat = 18, gap: CGFloat = 12
+    /// Room above and below the row for a picture that grows under the pointer.
+    static let room: CGFloat = 6
+    private let fade = CAGradientLayer()
 
     static func size(for count: Int, in width: CGFloat) -> NSSize {
         let tiles = CGFloat(min(max(count, 2), 5))
@@ -325,7 +381,7 @@ final class ShelfView: NSView, NSCollectionViewDataSource {
         layout.scrollDirection = .horizontal
         layout.itemSize = ShelfTile.size
         layout.minimumLineSpacing = Self.gap
-        layout.sectionInset = NSEdgeInsets(top: 0, left: Self.margin, bottom: 0, right: Self.margin)
+        layout.sectionInset = NSEdgeInsets(top: Self.room, left: Self.margin, bottom: Self.room, right: Self.margin)
         row.collectionViewLayout = layout
         row.register(ShelfItem.self, forItemWithIdentifier: ShelfItem.id)
         row.backgroundColors = [.clear]
@@ -335,6 +391,12 @@ final class ShelfView: NSView, NSCollectionViewDataSource {
         scroll.hasHorizontalScroller = false
         scroll.horizontalScrollElasticity = .allowed
         scroll.verticalScrollElasticity = .none
+        // Pictures fade at both ends instead of being cut off.
+        fade.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
+        fade.startPoint = CGPoint(x: 0, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        scroll.wantsLayer = true
+        scroll.layer?.mask = fade
         [title, pin, folder, scroll, hint].forEach(addSubview)
         setPinned(isPinned)
         updateHint()
@@ -349,7 +411,10 @@ final class ShelfView: NSView, NSCollectionViewDataSource {
         title.frame = NSRect(x: Self.margin, y: 12, width: 200, height: 18)
         folder.frame = NSRect(x: width - Self.margin - 22, y: 10, width: 22, height: 22)
         pin.frame = NSRect(x: width - Self.margin - 52, y: 10, width: 22, height: 22)
-        scroll.frame = NSRect(x: 0, y: 40, width: width, height: ShelfTile.size.height)
+        scroll.frame = NSRect(x: 0, y: 40 - Self.room, width: width, height: ShelfTile.size.height + Self.room * 2)
+        fade.frame = scroll.bounds
+        let soft = Self.margin / max(width, 1)
+        fade.locations = [0, soft, 1 - soft, 1].map { NSNumber(value: Double($0)) }
         hint.frame = NSRect(x: Self.margin, y: 40 + ShelfTile.size.height + 8, width: width - Self.margin * 2, height: 15)
     }
 
@@ -362,11 +427,40 @@ final class ShelfView: NSView, NSCollectionViewDataSource {
         pin.setAccessibilityLabel(label)
     }
 
+    func animateIn() {
+        layoutSubtreeIfNeeded()
+        for (i, view) in [title, pin, folder].enumerated() {
+            view?.wantsLayer = true
+            view?.layer?.add(Motion.ease("opacity", from: 0, to: 1, duration: 0.2, delay: 0.06 + Double(i) * 0.02), forKey: "appear")
+        }
+        hint.wantsLayer = true
+        hint.layer?.add(Motion.ease("opacity", from: 0, to: 1, duration: 0.25, delay: 0.2), forKey: "appear")
+        let tiles = row.visibleItems().compactMap { ($0 as? ShelfItem)?.tile }.sorted { $0.frame.minX < $1.frame.minX }
+        for (i, tile) in tiles.prefix(7).enumerated() { tile.animateIn(delay: 0.05 + Double(i) * 0.03) }
+    }
+
+    /// New ones slide in and removed ones make room.
     func update(_ new: [Screenshot]) {
         guard new != shots else { return }
+        let change = new.difference(from: shots)
         shots = new
-        row.reloadData()
         updateHint()
+        guard change.count <= 6, !Motion.isReduced else { return row.reloadData() }
+        var added = Set<IndexPath>(), removed = Set<IndexPath>()
+        for step in change {
+            switch step {
+            case let .insert(offset, _, _): added.insert(IndexPath(item: offset, section: 0))
+            case let .remove(offset, _, _): removed.insert(IndexPath(item: offset, section: 0))
+            }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            row.animator().performBatchUpdates {
+                row.deleteItems(at: removed)
+                row.insertItems(at: added)
+            }
+        }
     }
 
     private func updateHint() {
@@ -388,8 +482,8 @@ final class ShelfView: NSView, NSCollectionViewDataSource {
 }
 
 /// Shown for a few seconds after a screenshot: the picture, and what became of it.
-final class PeekView: NSView {
-    static let size = NSSize(width: 252, height: ShelfTile.pictureHeight + 24)
+final class PeekView: NSView, ShelfContent {
+    static let size = NSSize(width: 268, height: ShelfTile.pictureHeight + 24)
     private let tile = ShelfTile(hasCaption: false)
     private let lines: NSStackView
 
@@ -413,6 +507,16 @@ final class PeekView: NSView {
         tile.frame = NSRect(x: 12, y: 12, width: ShelfTile.size.width, height: ShelfTile.pictureHeight)
         let size = lines.fittingSize
         lines.frame = NSRect(x: 12 + ShelfTile.size.width + 14, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    func animateIn() {
+        layoutSubtreeIfNeeded()
+        tile.animateIn(delay: 0.05)
+        // "Saved", then "Copied", each with its own tick.
+        for (i, line) in lines.arrangedSubviews.enumerated() {
+            line.wantsLayer = true
+            Motion.appear(line.layer, delay: 0.16 + Double(i) * 0.09)
+        }
     }
 
     private static func line(_ text: String) -> NSView {

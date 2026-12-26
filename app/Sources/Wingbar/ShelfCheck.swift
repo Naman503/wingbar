@@ -62,6 +62,10 @@ enum ShelfCheck {
         let opened = Date()
         shelf.open()
         print(String(format: "     opened in %.0f ms", Date().timeIntervalSince(opened) * 1000))
+        for i in 1...5 {
+            await sleep(0.04)
+            picture(shelf.state.content, to: out.appendingPathComponent("opening-\(i).png"), isMoving: true)
+        }
         await sleep(1.2)
         let tiles = tiles(in: shelf.state.content)
         expect("the shelf opens with the newest first", tiles.contains { $0.shot?.url.lastPathComponent == "new.png" })
@@ -82,6 +86,15 @@ enum ShelfCheck {
         while isShown(), Date().timeIntervalSince(deleted) < 5 { await sleep(0.01) }
         print(String(format: "     gone %.0f ms after it was deleted", Date().timeIntervalSince(deleted) * 1000))
         expect("one that is deleted leaves the shelf", !isShown() && shelf.state.mode == "open")
+        picture(shelf.state.content, to: out.appendingPathComponent("copied.png"))
+        shelf.close()
+        await sleep(0.6)
+        expect("it folds away and lets go of everything", shelf.state.content == nil)
+        shelf.open()
+        shelf.close()
+        shelf.open()
+        await sleep(0.6)
+        expect("opening it again while it folds keeps it open", shelf.state.mode == "open" && shelf.state.content != nil)
         shelf.close()
         for _ in 0..<15 {
             shelf.open()
@@ -106,7 +119,7 @@ enum ShelfCheck {
         return (view as? ShelfTile).map { [$0] } ?? view.subviews.flatMap { tiles(in: $0) }
     }
 
-    private static func picture(_ view: NSView?, to url: URL) {
+    private static func picture(_ view: NSView?, to url: URL, isMoving: Bool = false) {
         guard let view, let layer = view.layer else { return }
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
@@ -114,7 +127,7 @@ enum ShelfCheck {
         guard let context = CGContext(data: nil, width: Int(view.bounds.width * scale), height: Int(view.bounds.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
         context.scaleBy(x: scale, y: scale)
-        layer.render(in: context)
+        (isMoving ? layer.presentation() ?? layer : layer).render(in: context)
         guard let image = context.makeImage() else { return }
         try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
     }

@@ -30,6 +30,7 @@ final class ShelfController: ShelfTileDelegate {
         isCheck = folder != nil
         watcher = ScreenshotWatcher(folder: folder)
         panel.appearance = NSAppearance(named: .darkAqua)
+        panel.hasShadow = false
         watcher.onChange = { [weak self] in self?.listChanged() }
         watcher.onNew = { [weak self] in self?.arrived($0) }
     }
@@ -140,13 +141,16 @@ final class ShelfController: ShelfTileDelegate {
     /// For the self-check.
     var state: (mode: String, content: NSView?) { ("\(mode)", panel.contentView) }
 
-    private var shelfView: ShelfView? { panel.contentView?.subviews.first?.subviews.first as? ShelfView }
+    private var body: NotchShape? { panel.contentView?.subviews.first as? NotchShape }
+    private var shelfView: ShelfView? { body?.subviews.first as? ShelfView }
 
     private func show(_ content: NSView, size: NSSize, at place: Place, mode: Mode) {
         let wasClosed = self.mode == .closed
         self.mode = mode
         pointerInPanel = false
-        let hover = HoverView(frame: NSRect(origin: .zero, size: size))
+        // The corners that curve out at the top need room on each side.
+        let whole = NSSize(width: size.width + NotchShape.flare * 2, height: size.height)
+        let hover = HoverView(frame: NSRect(origin: .zero, size: whole))
         hover.fill = .clear
         hover.onEnter = { [weak self] in
             self?.pointerInPanel = true
@@ -157,42 +161,27 @@ final class ShelfController: ShelfTileDelegate {
             self?.closeSoon()
         }
         hover.wantsLayer = true
-        // Reaches past the top of the window, so only the bottom corners show round.
-        let radius: CGFloat = 18
-        let body = NSView(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height + radius))
-        body.wantsLayer = true
-        body.layer?.backgroundColor = NSColor.black.cgColor
-        body.layer?.cornerRadius = radius
-        body.layer?.masksToBounds = true
-        content.frame = hover.bounds
-        body.addSubview(content)
+        content.frame = NSRect(x: NotchShape.flare, y: 0, width: size.width, height: size.height)
+        content.wantsLayer = true
+        let body = NotchShape(size: whole, content: content)
         hover.addSubview(body)
 
         let screen = place.screen.frame
-        let x = isCheck ? -20_000 : min(max(place.midX - size.width / 2, screen.minX + 6), screen.maxX - size.width - 6)
+        let x = isCheck ? -20_000 : min(max(place.midX - whole.width / 2, screen.minX), screen.maxX - whole.width)
+        // From the notch, or from the small preview when that's what is showing.
+        let start = wasClosed ? Self.folded(place) : panel.frame.size
         panel.contentView = hover
-        panel.setFrame(NSRect(x: x, y: place.top - size.height, width: size.width, height: size.height), display: true)
-        panel.hasShadow = true
+        panel.setFrame(NSRect(x: x, y: place.top - whole.height, width: whole.width, height: whole.height), display: true)
         panel.ignoresMouseEvents = false
+        panel.alphaValue = 1
         panel.spaceChanged()
-        guard wasClosed, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            panel.alphaValue = 1
-            panel.showOnActiveSpace()
-            return
-        }
-        // Slides out from under the notch.
-        panel.alphaValue = 0
         panel.showOnActiveSpace()
-        let slide = CABasicAnimation(keyPath: "transform.translation.y")
-        slide.fromValue = 14
-        slide.toValue = 0
-        slide.duration = 0.18
-        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        body.layer?.add(slide, forKey: "slide")
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.14
-            panel.animator().alphaValue = 1
-        }
+        body.grow(from: start)
+        (content as? ShelfContent)?.animateIn()
+    }
+
+    private static func folded(_ place: Place) -> NSSize {
+        NSSize(width: (place.notch.map { $0.upperBound - $0.lowerBound } ?? 180) + NotchShape.flare * 2, height: 1)
     }
 
     private func closeSoon(after delay: Double = 0.45) {
@@ -208,13 +197,24 @@ final class ShelfController: ShelfTileDelegate {
 
     func close() {
         pending?.cancel()
+        guard mode != .closed else { return }
         mode = .closed
         isPinned = false
         pointerInPanel = false
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
+        // Already out of sight after a drop: nothing to fold away.
+        guard let body, panel.alphaValue > 0, let place = place() else { return putAway() }
+        panel.ignoresMouseEvents = true
+        body.shrink(to: Self.folded(place)) { [weak self, weak body] in
+            // Unless it opened again meanwhile.
+            if let self, self.mode == .closed, self.body === body { self.putAway() }
+        }
+    }
+
+    /// The pictures go with the view; hand the memory back too.
+    private func putAway() {
         panel.orderOut(nil)
-        // The pictures go with the view; hand the memory back too.
         panel.contentView = nil
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -224,7 +224,7 @@ final class ShelfController: ShelfTileDelegate {
 
     /// Clicking anywhere else closes the shelf, unless it's pinned.
     private func watchClicks() {
-        guard clickMonitor == nil else { return }
+        guard clickMonitor == nil, !isCheck else { return }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isPinned, !self.isDragging else { return }
