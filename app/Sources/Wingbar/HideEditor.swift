@@ -21,24 +21,51 @@ enum Hiding {
         }
     }
 
-    /// The area boiled down to a few dots: what was written there is gone from
-    /// the picture, not just hard to read.
+    /// A soft, made-up pattern in the colour around the box. Nothing of what was
+    /// written there goes into it, so nothing can be worked out from it.
     private static func blurred(_ box: CGRect, of image: CGImage) -> CGImage? {
-        let width = CGFloat(image.width), height = CGFloat(image.height)
+        let width = CGFloat(image.width), height = CGFloat(image.height), whole = CGRect(x: 0, y: 0, width: width, height: height)
         let area = CGRect(x: box.minX * width, y: (1 - box.maxY) * height, width: box.width * width, height: box.height * height).integral
-        guard let part = image.cropping(to: area) else { return nil }
-        let rows = max(1, Int((Double(part.height) / 40).rounded())), size = Double(part.height) / Double(rows)
-        let columns = max(1, Int((Double(part.width) / max(size, 24)).rounded()))
-        guard let context = CGContext(data: nil, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(part, in: CGRect(x: 0, y: 0, width: columns, height: rows))
-        return context.makeImage()
+        // Just outside: above, below, left or right, whichever is in the picture.
+        let edges = [CGRect(x: area.minX, y: area.minY - 3, width: area.width, height: 2), CGRect(x: area.minX, y: area.maxY + 1, width: area.width, height: 2),
+                     CGRect(x: area.minX - 3, y: area.minY, width: 2, height: area.height), CGRect(x: area.maxX + 1, y: area.minY, width: 2, height: area.height)]
+        var around: [UInt8] = [128, 128, 128, 255]
+        if let edge = edges.first(where: { whole.contains($0) && !$0.isEmpty }), let part = image.cropping(to: edge) {
+            CGContext(data: &around, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let rows = 3, columns = min(200, max(3, Int(area.width / max(area.height, 1) * 4)))
+        let isLight = around[0...2].reduce(0) { $0 + Int($1) } > 384
+        var pixels: [UInt8] = [], seed: UInt64 = 7
+        for _ in 0..<rows * columns {
+            // The same pattern every time, so it holds still while drawn again.
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let amount = Double(seed >> 33) / Double(UInt32.max >> 1) * 0.4 + 0.08
+            pixels += around[0...2].map { UInt8(Double($0) * (1 - amount) + (isLight ? 60 : 200) * amount) } + [255]
+        }
+        return pixels.withUnsafeMutableBytes {
+            CGContext(data: $0.baseAddress, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: columns * 4, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+    }
+
+    /// Full size and the right way up, as it's shown and read; a rotated picture
+    /// would otherwise be covered in the wrong place.
+    private static func upright(_ source: CGImageSource) -> CGImage? {
+        guard let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = about[kCGImagePropertyPixelWidth] as? Int, let height = about[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        let turn = (about[kCGImagePropertyOrientation] as? Int) ?? 1
+        guard turn != 1 else { return CGImageSourceCreateImageAtIndex(source, 0, nil) }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+        ] as CFDictionary)
     }
 
     /// A new picture beside the original, marked as a screenshot so the shelf shows it.
     static func save(_ url: URL, hiding boxes: [CGRect], style: Style) -> URL? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = upright(source),
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

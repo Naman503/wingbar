@@ -59,6 +59,9 @@ final class ShelfListTests: XCTestCase {
         XCTAssertEqual(found("Your code is 123456."), ["123456"])
         XCTAssertEqual(found("482913", before: "Verification code"), ["482913"])
         XCTAssertEqual(found("key abcd1234efgh5678ijkl9012"), ["abcd1234efgh5678ijkl9012"])
+        for key in ["sk-proj-12345678901234-abcdefghijklmnop", "12345678-1234-4abc-8def-1234567890ab", "abcdefgh-1234567890123456-ijklmnop"] {
+            XCTAssertEqual(found("key \(key) end"), [key], "covered from end to end")
+        }
         XCTAssertEqual(found("In 2026 we sold 1500 units at 12:30"), [])
         XCTAssertEqual(found("2026-12-27 04:43 build finished"), [])
         XCTAssertEqual(found("internationalization-and-localization"), [])

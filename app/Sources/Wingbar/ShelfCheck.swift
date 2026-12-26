@@ -197,6 +197,7 @@ enum ShelfCheck {
             try? image.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("hide.png"))
         }
         weigh("the hide window")
+        await turned(page.url, in: folder, out: out, expect: expect)
         for style in [Hiding.Style.cover, .blur] {
             guard let saved = Hiding.save(page.url, hiding: editor.canvas.boxes, style: style) else { expect("the hidden copy is saved", false); continue }
             let again = await PictureReader.read(saved)
@@ -206,6 +207,29 @@ enum ShelfCheck {
             try? FileManager.default.removeItem(at: kept)
             try? FileManager.default.moveItem(at: saved, to: kept)
         }
+    }
+
+    /// A picture stored on its side, as phones do, is covered where it's shown.
+    private static func turned(_ page: URL, in folder: URL, out: URL, expect: (String, Bool) -> Void) async {
+        let url = folder.appendingPathComponent(".turned.jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let source = CGImageSourceCreateWithURL(page as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let context = CGContext(data: nil, width: image.height, height: image.width, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return expect("turned picture made", false) }
+        // Turned left, with the note to show it turned right (orientation 6).
+        context.translateBy(x: CGFloat(image.height), y: 0)
+        context.rotate(by: .pi / 2)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let side = context.makeImage(), let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { return expect("turned picture made", false) }
+        CGImageDestinationAddImage(destination, side, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        CGImageDestinationFinalize(destination)
+        let found = await PictureReader.read(url)
+        guard found?.hidden.count == 3, let saved = Hiding.save(url, hiding: found?.hidden ?? [], style: .cover) else { return expect("a turned picture is read", false) }
+        let again = await PictureReader.read(saved)
+        expect("a turned picture is covered in the right place", again?.hidden.isEmpty == true && again?.text.contains("example.com") == false && again?.text.contains("Order details") == true)
+        let kept = out.appendingPathComponent("hidden-turned.png")
+        try? FileManager.default.removeItem(at: kept)
+        try? FileManager.default.moveItem(at: saved, to: kept)
     }
 
     private static func shelfView(in view: NSView?) -> ShelfView? {

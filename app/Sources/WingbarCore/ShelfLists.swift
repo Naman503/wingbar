@@ -106,7 +106,14 @@ public enum PrivateText {
         // A short number is only a code when something calls it that.
         if !matches(codeWords, line).isEmpty || !matches(codeWords, before).isEmpty { found += matches(code, line) }
         var kept: [Range<String.Index>] = []
-        for range in found.compactMap({ Range($0.range, in: line) }) where !kept.contains(where: { $0.overlaps(range) }) { kept.append(range) }
-        return kept.sorted { $0.lowerBound < $1.lowerBound }
+        // Finds that overlap become one, so no end of a key is left showing.
+        for range in found.compactMap({ Range($0.range, in: line) }).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = kept.last, last.upperBound > range.lowerBound {
+                kept[kept.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                kept.append(range)
+            }
+        }
+        return kept
     }
 }
