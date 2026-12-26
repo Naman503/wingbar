@@ -1,13 +1,21 @@
 import AppKit
 import WingbarCore
 
-/// Screenshots under the notch: each new one shows there for a moment, and
-/// resting the pointer on the notch opens the recent ones.
+/// The shelf under the notch: each new screenshot shows there for a moment, and
+/// resting the pointer on the notch opens it. Files dragged to the notch are kept.
 @MainActor
-final class ShelfController: ShelfTileDelegate {
+final class ShelfController: ShelfHost {
     private enum Mode { case closed, peek, open }
 
     private let watcher: ScreenshotWatcher
+    let clipboard: ClipboardWatcher
+    let parked: ParkedFiles
+    let preview = ShelfPreview()
+    private var downloads = ShelfContents.Downloads.loading
+    private var following: Task<Void, Never>?
+    private var tab = ShelfTab.shots
+    private var closedAt = Date.distantPast
+    private let downloadsFolder: URL
     private let notchPanel = BarPanel(level: .statusBar)
     private let panel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
     private var prefs = WingPreferences()
@@ -15,6 +23,8 @@ final class ShelfController: ShelfTileDelegate {
     private var mode = Mode.closed
     private var isPinned = false
     private var isDragging = false
+    /// Files from elsewhere are held over the notch or the shelf.
+    private var isDropping = false
     private var pointerInNotch = false
     private var pointerInPanel = false
     /// The one pending open or close.
@@ -29,9 +39,17 @@ final class ShelfController: ShelfTileDelegate {
     init(checking folder: URL? = nil) {
         isCheck = folder != nil
         watcher = ScreenshotWatcher(folder: folder)
+        clipboard = ClipboardWatcher(board: folder == nil ? .general : NSPasteboard(name: .init("wingbar-check")))
+        parked = ParkedFiles(key: folder == nil ? "parkedFiles" : nil)
+        downloadsFolder = folder?.appendingPathComponent("downloads", isDirectory: true)
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.hasShadow = false
+        // The buttons say what they do, though Wingbar is never the front app.
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         watcher.onChange = { [weak self] in self?.listChanged() }
+        clipboard.onChange = { [weak self] in self?.listChanged() }
+        parked.onChange = { [weak self] in self?.listChanged() }
         watcher.onNew = { [weak self] in self?.arrived($0) }
     }
 
@@ -41,7 +59,8 @@ final class ShelfController: ShelfTileDelegate {
         isOn = new.screenshotShelf
         let savesAtOnce = isOn && new.screenshotSavesAtOnce
         if savesAtOnce || savedAtOnce, savesAtOnce != savedAtOnce { SystemScreenshots.setSavesAtOnce(savesAtOnce) }
-        guard isOn != wasOn else { return }
+        if isOn, new.shelfTexts { clipboard.start() } else { clipboard.stop() }
+        guard isOn != wasOn else { return placeNotchPanel() }
         if isOn {
             watcher.start()
             observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)
@@ -94,6 +113,7 @@ final class ShelfController: ShelfTileDelegate {
             notchPanel.contentView = view
             notchPanel.setFrame(frame, display: false)
         }
+        if let view = notchPanel.contentView as? HoverView, (view.onDrop != nil) != prefs.shelfParking { takeDrops(view) }
         notchPanel.showOnActiveSpace()
     }
 
@@ -113,29 +133,104 @@ final class ShelfController: ShelfTileDelegate {
 
     func toggle() { if mode == .open { close() } else { open() } }
 
-    func open() {
+    /// `new`: open on this tab; otherwise the one used a moment ago, or the screenshots.
+    func open(_ new: ShelfTab? = nil) {
         guard isOn, let place = place() else { return }
         pending?.cancel()
         watcher.checkFolder()
-        let shots = watcher.screenshots
-        let size = ShelfView.size(for: shots.count, in: place.screen.frame.width)
-        let view = ShelfView(shots: shots, size: size, isPinned: isPinned, delegate: self,
+        parked.refresh()
+        let tabs = shownTabs
+        if let new { tab = new } else if Date().timeIntervalSince(closedAt) > 60 { tab = .shots }
+        if !tabs.contains(tab) { tab = .shots }
+        follow()
+        let size = ShelfView.size(in: place.screen.frame.width)
+        let view = ShelfView(contents, tab: tab, tabs: tabs, size: size, isPinned: isPinned, host: self,
+                             onTab: { [weak self] in self?.chose($0) },
                              onPin: { [weak self] in self?.togglePin() },
-                             onFolder: { [weak self] in self?.openFolder() })
+                             onFolder: { [weak self] in self?.openFolder() },
+                             onSettings: { [weak self] in self?.openSettings(for: $0) })
         show(view, size: size, at: place, mode: .open)
         watchClicks()
     }
 
+    private var shownTabs: [ShelfTab] {
+        [.shots] + (prefs.shelfDownloads ? [.downloads] : []) + (prefs.shelfTexts ? [.texts] : []) + (prefs.shelfParking ? [.parked] : [])
+    }
+
+    private var contents: ShelfContents {
+        ShelfContents(shots: watcher.screenshots, downloads: downloads, texts: clipboard.texts.items, isTextRefused: clipboard.isRefused, parked: parked.files)
+    }
+
+    private func chose(_ new: ShelfTab) {
+        tab = new
+        preview.hide()
+        follow()
+    }
+
+    /// Reads Downloads only while its tab shows, so macOS asks for access when
+    /// the user wants it, and nothing runs otherwise.
+    private func follow() {
+        following?.cancel()
+        guard tab == .downloads else { return }
+        let folder = downloadsFolder
+        following = Task { [weak self] in
+            while !Task.isCancelled {
+                let found = await Task.detached(priority: .userInitiated) { () -> ShelfContents.Downloads in
+                    (try? DownloadsFolder.recent(in: folder, limit: 24)).map { .files($0) } ?? .refused
+                }.value
+                guard !Task.isCancelled, let self else { return }
+                if self.downloads != found {
+                    self.downloads = found
+                    self.listChanged()
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func openSettings(for tab: ShelfTab) {
+        let pane = tab == .downloads ? "Privacy_FilesAndFolders" : "Privacy_Pasteboard"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?" + pane) { open(url) }
+    }
+
     private func arrived(_ shots: [Screenshot]) {
-        let isCopied = prefs.screenshotCopies && ScreenshotClipboard.copy(shots[0].url, to: board)
+        let isCopied = prefs.screenshotCopies && copy(shots[0])
         guard prefs.screenshotPeek > 0, mode != .open, !isDragging, let place = place() else { return }
-        show(PeekView(shot: shots[0], isCopied: isCopied, delegate: self), size: PeekView.size, at: place, mode: .peek)
+        show(PeekView(shot: shots[0], isCopied: isCopied, host: self), size: PeekView.size, at: place, mode: .peek)
         closeSoon(after: prefs.screenshotPeek)
     }
 
     private func listChanged() {
         guard mode == .open, let shelf = shelfView else { return }
-        shelf.update(watcher.screenshots)
+        shelf.update(contents)
+    }
+
+    // MARK: - Files dragged in
+
+    private func takeDrops(_ view: HoverView) {
+        guard prefs.shelfParking else {
+            view.onDrag = nil
+            view.onDrop = nil
+            return
+        }
+        view.onDrag = { [weak self] in self?.held($0) }
+        view.onDrop = { [weak self] in self?.parked.take($0) }
+    }
+
+    /// Holding files over the notch opens the shelf to take them.
+    private func held(_ on: Bool) {
+        isDropping = on
+        pending?.cancel()
+        if !on {
+            shelfView?.setDropping(false)
+            return closeSoon(after: 1.6)
+        }
+        if mode == .open, let shelf = shelfView {
+            shelf.choose(.parked)
+        } else {
+            open(.parked)
+        }
+        shelfView?.setDropping(true)
     }
 
     /// For the self-check.
@@ -160,6 +255,7 @@ final class ShelfController: ShelfTileDelegate {
             self?.pointerInPanel = false
             self?.closeSoon()
         }
+        takeDrops(hover)
         hover.wantsLayer = true
         content.frame = NSRect(x: NotchShape.flare, y: 0, width: size.width, height: size.height)
         content.wantsLayer = true
@@ -189,7 +285,7 @@ final class ShelfController: ShelfTileDelegate {
         guard mode != .closed else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self, !self.pointerInPanel, !self.pointerInNotch, !self.isDragging else { return }
+            guard !Task.isCancelled, let self, !self.pointerInPanel, !self.pointerInNotch, !self.isDragging, !self.isDropping else { return }
             if self.mode == .open, self.isPinned { return }
             self.close()
         }
@@ -200,7 +296,11 @@ final class ShelfController: ShelfTileDelegate {
         guard mode != .closed else { return }
         mode = .closed
         isPinned = false
+        isDropping = false
         pointerInPanel = false
+        closedAt = Date()
+        following?.cancel()
+        preview.hide()
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
         // Already out of sight after a drop: nothing to fold away.
@@ -239,39 +339,86 @@ final class ShelfController: ShelfTileDelegate {
     }
 
     private func openFolder() {
-        NSWorkspace.shared.open(watcher.folder)
+        NSWorkspace.shared.open(tab == .downloads ? downloadsFolder : watcher.folder)
         if !isPinned { close() }
     }
 
-    // MARK: - What a tile asks for
+    // MARK: - What the things on it ask for
 
-    func shelfCopy(_ shot: Screenshot) -> Bool { ScreenshotClipboard.copy(shot.url, to: board) }
+    /// The picture itself; a recording goes as a file.
+    func copy(_ shot: Screenshot) -> Bool {
+        shot.isRecording ? copyFiles([shot.url]) : ScreenshotClipboard.copy(shot.url, to: board)
+    }
 
-    func shelfMarkUp(_ shot: Screenshot) {
+    func copyFiles(_ urls: [URL]) -> Bool {
+        board.clearContents()
+        return board.writeObjects(urls as [NSURL])
+    }
+
+    func copyText(_ text: String) {
+        board.clearContents()
+        board.setString(text, forType: .string)
+    }
+
+    func forget(_ text: String) { clipboard.forget(text) }
+    func forgetTexts() { clipboard.forget(nil) }
+    func unpark(_ files: [ParkedFile]) { parked.remove(files) }
+
+    func readText(in shot: Screenshot, done: @escaping @MainActor (Bool) -> Void) {
+        Task { [weak self] in
+            let text = await PictureReader.read(shot.url)?.text ?? ""
+            if !text.isEmpty { self?.copyText(text) }
+            done(!text.isEmpty)
+        }
+    }
+
+    func hideDetails(in shot: Screenshot) {
+        close()
+        HideEditor.show(shot)
+    }
+
+    func rest(on shot: Screenshot?) {
+        guard prefs.shelfPreview, mode == .open || shot == nil, let place = place() else { return }
+        preview.rest(on: isDragging ? nil : shot, below: panel.frame, screen: place.screen.visibleFrame)
+    }
+
+    func markUp(_ shot: Screenshot) {
         guard let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") else { return }
         NSWorkspace.shared.open([shot.url], withApplicationAt: preview, configuration: NSWorkspace.OpenConfiguration())
         if !isPinned { close() }
     }
 
+    func open(_ url: URL) {
+        NSWorkspace.shared.open(url)
+        if !isPinned { close() }
+    }
+
+    func reveal(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        if !isPinned { close() }
+    }
+
     /// To the Trash, so it can be put back.
-    func shelfTrash(_ shot: Screenshot) {
+    func trash(_ shot: Screenshot) {
         NSWorkspace.shared.recycle([shot.url]) { _, _ in }
+        preview.hide()
         if mode == .peek { close() }
     }
 
-    func shelfDragBegan() {
+    func dragBegan() {
         isDragging = true
         pending?.cancel()
+        preview.hide()
     }
 
     /// Out of the shelf's way once the pointer leaves it, so anything below can take the drop.
-    func shelfDragMoved(to point: NSPoint) {
+    func dragMoved(to point: NSPoint) {
         guard isDragging, !isPinned, panel.alphaValue > 0, !panel.frame.insetBy(dx: -4, dy: -4).contains(point) else { return }
         panel.alphaValue = 0
         panel.ignoresMouseEvents = true
     }
 
-    func shelfDragEnded(dropped: Bool) {
+    func dragEnded(dropped: Bool) {
         isDragging = false
         panel.ignoresMouseEvents = false
         pointerInPanel = panel.frame.contains(NSEvent.mouseLocation)

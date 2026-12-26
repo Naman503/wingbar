@@ -1,6 +1,6 @@
 import Foundation
 
-/// A screenshot file macOS saved.
+/// A screenshot or screen recording macOS saved.
 public struct Screenshot: Equatable, Hashable, Sendable {
     public let url: URL
     public let taken: Date
@@ -9,22 +9,28 @@ public struct Screenshot: Equatable, Hashable, Sendable {
         self.url = url
         self.taken = taken
     }
+
+    public var isRecording: Bool { ScreenshotFolder.movieExtensions.contains(url.pathExtension.lowercased()) }
 }
 
 /// Finding screenshots in the folder macOS saves them to.
 public enum ScreenshotFolder {
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif"]
+    static let movieExtensions: Set<String> = ["mov", "mp4"]
 
-    /// An image macOS has finished writing (it starts under a hidden name).
+    /// An image or recording macOS has finished writing (it starts under a hidden name).
     public static func isImageName(_ name: String) -> Bool {
-        !name.hasPrefix(".") && imageExtensions.contains((name as NSString).pathExtension.lowercased())
+        let kind = (name as NSString).pathExtension.lowercased()
+        return !name.hasPrefix(".") && (imageExtensions.contains(kind) || movieExtensions.contains(kind))
     }
 
     /// macOS marks its own screenshots, whatever the language or name, so other
     /// pictures in the same folder (a Desktop, say) are left out.
     public static func isScreenCapture(_ url: URL) -> Bool {
         url.withUnsafeFileSystemRepresentation { path in
-            path.map { getxattr($0, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, 0) >= 0 } ?? false
+            path.map { path in
+                ["Capture", "Recording"].contains { getxattr(path, "com.apple.metadata:kMDItemIsScreen" + $0, nil, 0, 0, 0) >= 0 }
+            } ?? false
         }
     }
 

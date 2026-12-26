@@ -307,6 +307,40 @@ final class HoverView: NSView {
     override func mouseEntered(with event: NSEvent) { onEnter?() }
     override func mouseExited(with event: NSEvent) { onExit?() }
     override func mouseDown(with event: NSEvent) { onClick?() }
+
+    // MARK: Files dragged in
+
+    /// Whether something that can be parked is being held over it.
+    var onDrag: ((Bool) -> Void)?
+    var onDrop: ((NSPasteboard) -> Void)? {
+        didSet {
+            let types = [.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+            if onDrop == nil { unregisterDraggedTypes() } else { registerForDraggedTypes(types) }
+        }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        // What comes from the shelf itself is on its way out.
+        guard onDrop != nil, !(sender.draggingSource is ShelfCell) else { return [] }
+        onDrag?(true)
+        return Self.operation(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDrop == nil || sender.draggingSource is ShelfCell ? [] : Self.operation(sender)
+    }
+
+    /// Never a move: the file stays where it is.
+    private static func operation(_ sender: NSDraggingInfo) -> NSDragOperation {
+        [.copy, .link, .generic].first { sender.draggingSourceOperationMask.contains($0) } ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { onDrag?(false) }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDrop?(sender.draggingPasteboard)
+        onDrag?(false)
+        return true
+    }
 }
 
 /// A small glass bubble with a message, shown below a point and dismissed after a few seconds.

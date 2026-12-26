@@ -22,6 +22,8 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Shows your latest downloads under the notch, ready to drag. Wingbar only reads the list.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

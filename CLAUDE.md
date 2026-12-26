@@ -1,6 +1,6 @@
 # Wingbar: notes for working on it
 
-- **Check:** `cd app && swift build && swift test` (42 tests in WingbarCore).
+- **Check:** `cd app && swift build && swift test` (46 tests in WingbarCore).
 - **Build, sign, install:** `cd app && SIGN_IDENTITY=EF76C3B37CC3CB35656A065E38DD12C5444E2B5F scripts/bundle.sh release`,
   then quit Wingbar, `ditto build/Wingbar.app /Applications/Wingbar.app`, `open /Applications/Wingbar.app`.
 - **Screenshot shelf check:** `Wingbar --check-shelf=<folder of copied screenshots>` (`cp -p` keeps the mark macOS

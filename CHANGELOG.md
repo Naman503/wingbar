@@ -3,7 +3,10 @@
 ## Unreleased
 
 ### Added
-- **Screenshots under the notch** (off by default; Settings › Screenshots). Each new screenshot is saved at once, copied, and shown under the notch for a few seconds. Rest the pointer on the notch to see the recent ones: drag one anywhere, click to copy, or mark it up or move it to the Trash. While it's on, the notch opens screenshots instead of the hidden icons. The shelf grows out of the notch and folds back into it, and keeps still when Reduce Motion is on.
+- **A shelf under the notch** (off by default; Settings › Shelf). Each new screenshot is saved at once, copied, and shown under the notch for a few seconds. Rest the pointer on the notch to see the recent ones: drag one anywhere, click to copy, or mark it up or move it to the Trash. While it's on, the notch opens screenshots instead of the hidden icons. The shelf grows out of the notch and folds back into it, and keeps still when Reduce Motion is on.
+  - Screen recordings sit beside the screenshots. Pick several to drag or copy them together, and rest the pointer on one to see it large.
+  - **Copy the text in a picture**, and **hide private details**: phone and card numbers, codes, email addresses and keys are found and covered for you, in a new picture. Both work on this Mac only.
+  - **Downloads**: the latest files, ready to drag. **Text**: the last 50 pieces of copied text, in memory only, without what password managers mark as secret. **Parked**: drag files to the notch and take them out later.
 
 ## 0.4.4: 2026-12-22
 

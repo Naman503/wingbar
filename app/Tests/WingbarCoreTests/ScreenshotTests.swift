@@ -25,7 +25,6 @@ final class ScreenshotTests: XCTestCase {
         try file("Bildschirmfoto 2.jpg", minutesAgo: 5)
         try file("holiday.png", minutesAgo: 1, isCapture: false)
         try file(".Screenshot 3.png", minutesAgo: 0)
-        try file("Screen Recording.mov", minutesAgo: 0)
         XCTAssertEqual(ScreenshotFolder.recent(in: folder, limit: 10).map(\.url.lastPathComponent), ["Bildschirmfoto 2.jpg", "Screenshot 1.png"])
         XCTAssertEqual(ScreenshotFolder.recent(in: folder, limit: 1).count, 1)
         XCTAssertEqual(ScreenshotFolder.recent(in: folder.appendingPathComponent("gone"), limit: 5), [])

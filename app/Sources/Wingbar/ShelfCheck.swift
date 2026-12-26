@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WingbarCore
 
-/// `Wingbar --check-shelf=<folder>` tries the screenshot shelf on a folder of
+/// `Wingbar --check-shelf=<folder>` tries the shelf on a folder of
 /// copies, out of sight, then quits: pictures of it go to <folder>/check, times
 /// and memory to the terminal. Nothing else of Wingbar starts.
 @MainActor
@@ -43,7 +43,7 @@ enum ShelfCheck {
 
         // A new one, written as macOS does it: hidden first, then renamed.
         let sources = ScreenshotFolder.recent(in: folder, limit: 20)
-        guard let source = sources.first else { print("FAIL no screenshots in the folder"); exit(1) }
+        guard let source = sources.first(where: { !$0.isRecording }) else { print("FAIL no screenshots in the folder"); exit(1) }
         let hidden = folder.appendingPathComponent(".new.png"), new = folder.appendingPathComponent("new.png")
         try? Data(contentsOf: source.url).write(to: hidden)
         setxattr(hidden.path, "com.apple.metadata:kMDItemIsScreenCapture", "1", 1, 0, 0)
@@ -62,23 +62,38 @@ enum ShelfCheck {
         let opened = Date()
         shelf.open()
         print(String(format: "     opened in %.0f ms", Date().timeIntervalSince(opened) * 1000))
-        for i in 1...5 {
-            await sleep(0.04)
+        for i in 1...3 {
+            await sleep(0.06)
             picture(shelf.state.content, to: out.appendingPathComponent("opening-\(i).png"), isMoving: true)
         }
         await sleep(1.2)
         let tiles = tiles(in: shelf.state.content)
         expect("the shelf opens with the newest first", tiles.contains { $0.shot?.url.lastPathComponent == "new.png" })
+        for tile in tiles where !tile.hasPicture { print("     no picture:", tile.shot?.url.lastPathComponent ?? "-") }
         expect("every picture is there", !tiles.isEmpty && tiles.allSatisfy(\.hasPicture))
         let open = megabytes()
-        tiles.min { $0.frame.minX < $1.frame.minX }?.showButtons()
+        let first = tiles.min { $0.frame.minX < $1.frame.minX }
+        first?.setHovered(true)
         await sleep(0.2)
-        expect("hovering shows its buttons", tiles.contains { $0.subviews.contains { $0 is NSStackView && $0.frame.height > 20 && $0.subviews.count == 3 } })
+        expect("hovering shows its buttons along the top", first?.capsule?.subviews.count == 4 && first?.capsule?.frame.minY == 6)
         picture(shelf.state.content, to: out.appendingPathComponent("open.png"))
         board.clearContents()
         if tiles.count > 1 {
-            _ = tiles[1].accessibilityPerformPress()
+            _ = tiles.first { $0 !== first && $0.shot?.isRecording == false }?.accessibilityPerformPress()
             expect("pressing one copies it", board.data(forType: .png) != nil)
+        }
+        first?.setHovered(false)
+        if let view = shelfView(in: shelf.state.content), view.contents.shots.count > 2 {
+            view.pick(view.contents.shots[0])
+            view.pick(view.contents.shots[2])
+            let tile = Self.tiles(in: view).first { $0.shot == view.contents.shots[2] }
+            expect("dragging a picked one takes all picked", tile?.dragged().count == 2)
+            let other = Self.tiles(in: view).first { $0.shot == view.contents.shots[1] }
+            expect("dragging another takes only that one", other?.dragged().count == 1)
+            expect("picked files are copied together", shelf.copyFiles(view.picked.map(\.url)) && board.readObjects(forClasses: [NSURL.self])?.count == 2)
+            await sleep(0.3)
+            picture(shelf.state.content, to: out.appendingPathComponent("picked.png"))
+            view.picked.forEach(view.pick)
         }
         try? FileManager.default.removeItem(at: new)
         let deleted = Date()
@@ -87,6 +102,7 @@ enum ShelfCheck {
         print(String(format: "     gone %.0f ms after it was deleted", Date().timeIntervalSince(deleted) * 1000))
         expect("one that is deleted leaves the shelf", !isShown() && shelf.state.mode == "open")
         picture(shelf.state.content, to: out.appendingPathComponent("copied.png"))
+        await tabs(of: shelf, board: board, in: folder, out: out, expect: expect)
         shelf.close()
         await sleep(0.6)
         expect("it folds away and lets go of everything", shelf.state.content == nil)
@@ -107,8 +123,93 @@ enum ShelfCheck {
         await sleep(5)
         print(String(format: "     memory: %.1f MB before, %.1f resting, %.1f open, %.1f closed after 16 openings", before, resting, open, megabytes()))
         print(String(format: "     processor while closed: %.1f ms in 5 s", (processorSeconds() - cpu) * 1000))
+        if #available(macOS 15.4, *) { print("     clipboard access (0 not asked yet, 1 asks, 2 allowed, 3 refused):", NSPasteboard.general.accessBehavior.rawValue) }
         settingsPicture(to: out.appendingPathComponent("settings.png"))
         exit(isOK ? 0 : 1)
+    }
+
+    /// The other tabs, the large preview, reading text and hiding details.
+    private static func tabs(of shelf: ShelfController, board: NSPasteboard, in folder: URL, out: URL, expect: (String, Bool) -> Void) async {
+        guard let view = shelfView(in: shelf.state.content) else { return expect("the shelf is there", false) }
+        func weigh(_ stage: String) { print(String(format: "     memory after %@: %.1f MB", stage, megabytes())) }
+        weigh("screenshots")
+        view.choose(.downloads)
+        await sleep(1.2)
+        if case let .files(files) = view.contents.downloads { expect("downloads are listed, unfinished ones left out", files.count == 7) } else { expect("downloads are listed", false) }
+        picture(shelf.state.content, to: out.appendingPathComponent("downloads.png"))
+        weigh("downloads")
+
+        for text in ["Can you send me the updated price list?", "git push origin HEAD:dev", "https://example.com/orders", "Meeting moved to 4 pm on Tuesday"].reversed() {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            shelf.clipboard.look()
+        }
+        board.clearContents()
+        board.setString("a secret", forType: .string)
+        board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+        shelf.clipboard.look()
+        view.choose(.texts)
+        await sleep(0.4)
+        expect("copied text is listed, secrets left out", view.contents.texts.map(\.text).first == "Can you send me the updated price list?" && view.contents.texts.count == 4)
+        picture(shelf.state.content, to: out.appendingPathComponent("texts.png"))
+        weigh("texts")
+
+        let files = (try? DownloadsFolder.recent(in: folder.appendingPathComponent("downloads"), limit: 2)) ?? []
+        board.clearContents()
+        board.writeObjects(files.map { $0.url as NSURL })
+        shelf.parked.take(board)
+        view.choose(.parked)
+        view.setDropping(true)
+        await sleep(0.9)
+        expect("dropped files are parked", view.contents.parked.count == 2)
+        picture(shelf.state.content, to: out.appendingPathComponent("parked.png"))
+        weigh("parked")
+        view.setDropping(false)
+        shelf.unpark(view.contents.parked)
+        expect("and stay in their folder when let go", view.contents.parked.isEmpty && files.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
+
+        view.choose(.shots)
+        let page = Screenshot(url: folder.appendingPathComponent("text.png"), taken: Date())
+        shelf.preview.rest(on: page, below: NSRect(x: -20_000, y: 800, width: 800, height: 240), screen: NSRect(x: 0, y: 0, width: 1500, height: 950))
+        await sleep(1.1)
+        expect("resting on a picture shows it large", shelf.preview.shot == page)
+        picture(shelf.preview.panel.contentView, to: out.appendingPathComponent("preview.png"))
+        let shown = megabytes()
+        shelf.preview.rest(on: nil, below: .zero, screen: .zero)
+        await sleep(0.3)
+        expect("and leaving it puts it away", shelf.preview.shot == nil)
+
+        let started = Date(), light = megabytes()
+        let found = await PictureReader.read(page.url)
+        print(String(format: "     read the text in %.1f s; memory %.1f MB before, %.1f after (%.1f with the large preview)", Date().timeIntervalSince(started), light, megabytes(), shown))
+        expect("it reads the text in a picture", found?.text.contains("Order details") == true)
+        expect("and finds the phone, code and email", found?.hidden.count == 3)
+
+        weigh("the large preview")
+        // In the app this window has its own process; its memory is not the shelf's.
+        guard let editor = HideEditor(page, on: NSScreen.screens[0], onSave: { _ in }) else { return expect("the hide window opens", false) }
+        editor.window.setFrameOrigin(NSPoint(x: -20_000, y: 0))
+        editor.look()
+        for _ in 0..<150 where editor.canvas.boxes.isEmpty { await sleep(0.1) }
+        await sleep(0.2)
+        if let content = editor.window.contentView, let image = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: image)
+            try? image.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("hide.png"))
+        }
+        weigh("the hide window")
+        for style in [Hiding.Style.cover, .blur] {
+            guard let saved = Hiding.save(page.url, hiding: editor.canvas.boxes, style: style) else { expect("the hidden copy is saved", false); continue }
+            let again = await PictureReader.read(saved)
+            expect("\(style): nothing private can be read in the copy", again?.hidden.isEmpty == true && again?.text.contains("example.com") == false && again?.text.contains("Order details") == true)
+            expect("\(style): the copy counts as a screenshot", ScreenshotFolder.isScreenCapture(saved))
+            let kept = out.appendingPathComponent("hidden-\(style).png")
+            try? FileManager.default.removeItem(at: kept)
+            try? FileManager.default.moveItem(at: saved, to: kept)
+        }
+    }
+
+    private static func shelfView(in view: NSView?) -> ShelfView? {
+        (view as? ShelfView) ?? view?.subviews.lazy.compactMap { shelfView(in: $0) }.first
     }
 
     private static func sleep(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
@@ -133,7 +234,7 @@ enum ShelfCheck {
     }
 
     private static func settingsPicture(to url: URL) {
-        let window = NSWindow(contentRect: NSRect(x: -20_000, y: 0, width: 640, height: 580), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: -20_000, y: 0, width: 640, height: 820), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let view = NSHostingView(rootView: ScreenshotsTab(store: WingStore.preview))
         window.contentView = view

@@ -72,14 +72,17 @@ The move engine never acts while the menu bar is hidden (full-screen apps) or wh
 - **Left Wing mode** keeps every hidden icon out of the menu bar, so they show only in the Left Wing.
 - Per icon: show in the Left Wing, only in the overflow, or not at all; put it in a **group** (one Left Wing spot with a symbol, opening the rest); keep its picture **live**.
 
-### 📸 Screenshots under the notch
+### 📸 A shelf under the notch
 
-Off by default; turn it on in **Settings › Screenshots**.
+Off by default; turn it on in **Settings › Shelf**. Rest the pointer on the notch to open it.
 
-- Every new screenshot is **saved at once, copied, and shown** under the notch for a few seconds.
-- **Rest the pointer on the notch** to see the recent ones, newest first. **Drag** one into any app (the file stays in its folder) or **click** to copy it. Buttons mark it up in Preview or move it to the Trash; the pin keeps the shelf open.
-- To save at once, Wingbar turns off macOS's corner preview and puts your setting back when you turn this off.
-- The system tells Wingbar when the screenshots folder changes, so nothing runs in between, and previews are only in memory while the shelf is open.
+- **Screenshots and recordings:** every new screenshot is saved at once, copied, and shown for a few seconds. Drag one anywhere, click to copy, or pick several and drag them together. Rest on one to see it large.
+- **On each picture:** copy the text in it, hide private details, mark it up in Preview, or move it to the Trash.
+- **Downloads:** your latest files, ready to drag.
+- **Text:** the last 50 pieces of text you copied, in memory only. What password managers mark as secret is left out.
+- **Parked:** drag files to the notch, take them out later in another app or on another desktop. They stay in their folder.
+
+Reading text and finding private details happen on your Mac, in a separate process that ends when it's done. Pictures are only in memory while the shelf is open, and Downloads is only read while its tab shows.
 
 ### 🎛️ Customize
 

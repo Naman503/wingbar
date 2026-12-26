@@ -95,7 +95,7 @@ struct SettingsView: View {
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }.tag(Tab.general)
             LeftWingTab(model: model, store: .shared, permissions: model.permissions).tabItem { Label("Left Wing", systemImage: "rectangle.lefthalf.inset.filled") }.tag(Tab.wing)
             ArrangeTab(arranger: model.arranger, store: .shared, permissions: model.permissions).tabItem { Label("Arrange", systemImage: "menubar.rectangle") }.tag(Tab.arrange)
-            ScreenshotsTab(store: .shared).tabItem { Label("Screenshots", systemImage: "photo.on.rectangle") }.tag(Tab.screenshots)
+            ScreenshotsTab(store: .shared).tabItem { Label("Shelf", systemImage: "photo.on.rectangle") }.tag(Tab.screenshots)
             SpacingTab(model: model).tabItem { Label("Spacing", systemImage: "arrow.left.and.right") }.tag(Tab.spacing)
             Form { PermissionRows(permissions: model.permissions) }
                 .formStyle(.grouped)
@@ -564,16 +564,24 @@ struct ScreenshotsTab: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Keep screenshots under the notch", isOn: $store.prefs.screenshotShelf)
-                Text("Rest the pointer on the notch to see your recent screenshots. Drag one anywhere, or click it to copy. The files stay in your screenshots folder.")
+                Toggle("Keep a shelf under the notch", isOn: $store.prefs.screenshotShelf)
+                Text("Rest the pointer on the notch to see your recent screenshots and recordings. Drag one anywhere, or click it to copy. The files stay in their folder.")
                     .font(.caption).foregroundStyle(.secondary)
                 if store.prefs.screenshotShelf && store.prefs.notchHoverEnabled {
-                    Label("The notch opens your screenshots instead of the hidden icons while this is on.", systemImage: "info.circle")
+                    Label("The notch opens the shelf instead of the hidden icons while this is on.", systemImage: "info.circle")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             if store.prefs.screenshotShelf {
-                Section("When you take one") {
+                Section("Also on it") {
+                    Toggle("Downloads", isOn: $store.prefs.shelfDownloads)
+                    Toggle("Copied text", isOn: $store.prefs.shelfTexts)
+                    Text("The last 50 pieces of text, kept in memory only and forgotten when Wingbar quits. What password managers mark as secret is left out.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Files dragged to the notch", isOn: $store.prefs.shelfParking)
+                    Toggle("Large preview when the pointer rests on a picture", isOn: $store.prefs.shelfPreview)
+                }
+                Section("When you take a screenshot") {
                     Toggle("Save it at once", isOn: $store.prefs.screenshotSavesAtOnce)
                     Text("Turns off macOS's preview in the corner, which holds the file back for a few seconds. Your own setting comes back when you turn this off.")
                         .font(.caption).foregroundStyle(.secondary)

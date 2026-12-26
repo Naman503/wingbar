@@ -1,5 +1,7 @@
 import AppKit
 
+if PictureReader.isAsked { PictureReader.run() }
+if HideEditor.isAsked { HideEditor.run() }
 if ShelfCheck.isAsked { ShelfCheck.run() }
 
 MainActor.assumeIsolated {

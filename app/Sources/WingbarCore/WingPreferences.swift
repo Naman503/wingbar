@@ -66,6 +66,12 @@ public struct WingPreferences: Codable, Equatable, Sendable {
     public var screenshotPeek: Double = 4
     /// Turn off macOS's corner preview, which holds back saving for about 5 seconds.
     public var screenshotSavesAtOnce = true
+    /// The shelf's other tabs.
+    public var shelfDownloads = true
+    public var shelfTexts = true
+    public var shelfParking = true
+    /// Show a picture large while the pointer rests on it.
+    public var shelfPreview = true
 
     // MARK: Per item
     public var rules: [String: ItemRule] = [:]
@@ -128,6 +134,10 @@ public struct WingPreferences: Codable, Equatable, Sendable {
         screenshotCopies = try c.decodeIfPresent(Bool.self, forKey: .screenshotCopies) ?? base.screenshotCopies
         screenshotPeek = try c.decodeIfPresent(Double.self, forKey: .screenshotPeek) ?? base.screenshotPeek
         screenshotSavesAtOnce = try c.decodeIfPresent(Bool.self, forKey: .screenshotSavesAtOnce) ?? base.screenshotSavesAtOnce
+        shelfDownloads = try c.decodeIfPresent(Bool.self, forKey: .shelfDownloads) ?? base.shelfDownloads
+        shelfTexts = try c.decodeIfPresent(Bool.self, forKey: .shelfTexts) ?? base.shelfTexts
+        shelfParking = try c.decodeIfPresent(Bool.self, forKey: .shelfParking) ?? base.shelfParking
+        shelfPreview = try c.decodeIfPresent(Bool.self, forKey: .shelfPreview) ?? base.shelfPreview
         rules = try c.decodeIfPresent([String: ItemRule].self, forKey: .rules) ?? base.rules
         groups = try c.decodeIfPresent([ItemGroup].self, forKey: .groups) ?? base.groups
         needsDirectClick = try c.decodeIfPresent(Set<String>.self, forKey: .needsDirectClick) ?? base.needsDirectClick

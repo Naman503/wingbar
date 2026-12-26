@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showAll.target = self
         menu.addItem(showAll)
         if WingStore.shared.prefs.screenshotShelf {
-            let shots = NSMenuItem(title: "Show Screenshots", action: #selector(showScreenshots), keyEquivalent: "")
+            let shots = NSMenuItem(title: "Show the Shelf", action: #selector(showScreenshots), keyEquivalent: "")
             shots.target = self
             menu.addItem(shots)
         }
