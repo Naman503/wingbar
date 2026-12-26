@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var leftWing: LeftWingController!
     private var arranger: Arranger!
     private let hotKey = HotKey()
+    private let shelf = ShelfController()
     private var prefsObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -100,12 +101,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Preferences that live outside the Left Wing: shortcut, icon style, Left Wing mode.
+    /// Preferences that live outside the Left Wing: shortcut, icon style, screenshots, Left Wing mode.
     private func applyPreferences(_ prefs: WingPreferences, previous: WingPreferences?) {
         if previous?.hotkey != prefs.hotkey {
             hotKey.set(prefs.hotkey) { [weak self] in self?.leftWing.showAllHidden() }
         }
         if previous?.wingbarIconStyle != prefs.wingbarIconStyle { sections.updateIcon() }
+        shelf.apply(prefs)
         if let previous, !previous.keepHiddenClosed, prefs.keepHiddenClosed { sections.collapse() }
     }
 
@@ -200,6 +202,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let showAll = NSMenuItem(title: "Show All Hidden Icons Below Notch", action: #selector(showAllHidden), keyEquivalent: "")
         showAll.target = self
         menu.addItem(showAll)
+        if WingStore.shared.prefs.screenshotShelf {
+            let shots = NSMenuItem(title: "Show Screenshots", action: #selector(showScreenshots), keyEquivalent: "")
+            shots.target = self
+            menu.addItem(shots)
+        }
         let toggle = NSMenuItem(title: sections.state.showsHidden ? "Hide Items" : "Show Hidden Items", action: #selector(toggleSection), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
@@ -224,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleSection() { sections.toggle(includingAlwaysHidden: false) }
     @objc private func showAllHidden() { leftWing.showAllHidden() }
+    @objc private func showScreenshots() { shelf.open() }
     @objc private func openSettings() { showSettings() }
     @objc private func openOnboarding() { showOnboarding() }
 

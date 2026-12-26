@@ -1335,7 +1335,7 @@ final class LeftWingController {
     // MARK: - Notch hover
 
     private func setUpNotchPanel() {
-        guard prefs.notchHoverEnabled, let notch = MenuBarScanner.currentNotch(), let span = notch.notchSpan,
+        guard prefs.notchHoverEnabled, !prefs.screenshotShelf, let notch = MenuBarScanner.currentNotch(), let span = notch.notchSpan,
               let bar = sections.icon.button?.window?.frame else {
             notchPanel.orderOut(nil)
             notchShouldShow = false

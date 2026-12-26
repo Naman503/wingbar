@@ -86,7 +86,7 @@ final class SettingsModel: ObservableObject {
 }
 
 struct SettingsView: View {
-    enum Tab: String { case general, wing, arrange, spacing, permissions, about }
+    enum Tab: String { case general, wing, arrange, screenshots, spacing, permissions, about }
 
     @ObservedObject var model: SettingsModel
 
@@ -95,6 +95,7 @@ struct SettingsView: View {
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }.tag(Tab.general)
             LeftWingTab(model: model, store: .shared, permissions: model.permissions).tabItem { Label("Left Wing", systemImage: "rectangle.lefthalf.inset.filled") }.tag(Tab.wing)
             ArrangeTab(arranger: model.arranger, store: .shared, permissions: model.permissions).tabItem { Label("Arrange", systemImage: "menubar.rectangle") }.tag(Tab.arrange)
+            ScreenshotsTab(store: .shared).tabItem { Label("Screenshots", systemImage: "photo.on.rectangle") }.tag(Tab.screenshots)
             SpacingTab(model: model).tabItem { Label("Spacing", systemImage: "arrow.left.and.right") }.tag(Tab.spacing)
             Form { PermissionRows(permissions: model.permissions) }
                 .formStyle(.grouped)
@@ -554,6 +555,48 @@ private struct LeftWingTab: View {
         .formStyle(.grouped)
         .onAppear { permissions.startWatching() }
         .onDisappear { permissions.stopWatching() }
+    }
+}
+
+struct ScreenshotsTab: View {
+    @ObservedObject var store: WingStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Keep screenshots under the notch", isOn: $store.prefs.screenshotShelf)
+                Text("Rest the pointer on the notch to see your recent screenshots. Drag one anywhere, or click it to copy. The files stay in your screenshots folder.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if store.prefs.screenshotShelf && store.prefs.notchHoverEnabled {
+                    Label("The notch opens your screenshots instead of the hidden icons while this is on.", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if store.prefs.screenshotShelf {
+                Section("When you take one") {
+                    Toggle("Save it at once", isOn: $store.prefs.screenshotSavesAtOnce)
+                    Text("Turns off macOS's preview in the corner, which holds the file back for a few seconds. Your own setting comes back when you turn this off.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Copy it too", isOn: $store.prefs.screenshotCopies)
+                    Picker("Show it under the notch", selection: $store.prefs.screenshotPeek) {
+                        Text("Never").tag(0.0)
+                        Text("For 2 seconds").tag(2.0)
+                        Text("For 4 seconds").tag(4.0)
+                        Text("For 8 seconds").tag(8.0)
+                    }
+                }
+                Section {
+                    LabeledContent("Folder") {
+                        HStack {
+                            Text((SystemScreenshots.folder.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary)
+                            Button("Open") { NSWorkspace.shared.open(SystemScreenshots.folder) }
+                        }
+                    }
+                    Text("Change it with ⌘⇧5 › Options.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

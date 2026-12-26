@@ -56,6 +56,17 @@ public struct WingPreferences: Codable, Equatable, Sendable {
     /// For icons that ignore remote clicks: ⌘-drag them into view, click, and move them back.
     public var moveToOpen = true
 
+    // MARK: Screenshots
+    /// Keep recent screenshots under the notch, ready to drag or paste. Resting on
+    /// the notch opens them, in place of `notchHoverEnabled`.
+    public var screenshotShelf = false
+    /// Also put each new screenshot on the clipboard.
+    public var screenshotCopies = true
+    /// Show each new screenshot under the notch for this long, in seconds; 0 = never.
+    public var screenshotPeek: Double = 4
+    /// Turn off macOS's corner preview, which holds back saving for about 5 seconds.
+    public var screenshotSavesAtOnce = true
+
     // MARK: Per item
     public var rules: [String: ItemRule] = [:]
     public var groups: [ItemGroup] = []
@@ -113,6 +124,10 @@ public struct WingPreferences: Codable, Equatable, Sendable {
         notchHoverEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchHoverEnabled) ?? base.notchHoverEnabled
         notchHoverDelay = try c.decodeIfPresent(Double.self, forKey: .notchHoverDelay) ?? base.notchHoverDelay
         moveToOpen = try c.decodeIfPresent(Bool.self, forKey: .moveToOpen) ?? base.moveToOpen
+        screenshotShelf = try c.decodeIfPresent(Bool.self, forKey: .screenshotShelf) ?? base.screenshotShelf
+        screenshotCopies = try c.decodeIfPresent(Bool.self, forKey: .screenshotCopies) ?? base.screenshotCopies
+        screenshotPeek = try c.decodeIfPresent(Double.self, forKey: .screenshotPeek) ?? base.screenshotPeek
+        screenshotSavesAtOnce = try c.decodeIfPresent(Bool.self, forKey: .screenshotSavesAtOnce) ?? base.screenshotSavesAtOnce
         rules = try c.decodeIfPresent([String: ItemRule].self, forKey: .rules) ?? base.rules
         groups = try c.decodeIfPresent([ItemGroup].self, forKey: .groups) ?? base.groups
         needsDirectClick = try c.decodeIfPresent(Set<String>.self, forKey: .needsDirectClick) ?? base.needsDirectClick

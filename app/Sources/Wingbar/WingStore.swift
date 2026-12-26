@@ -7,16 +7,30 @@ final class WingStore: ObservableObject {
     static let shared = WingStore()
     private static let key = "wingPreferences"
 
+    /// For pictures of Settings: the shelf turned on, nothing read or saved.
+    static let preview: WingStore = {
+        var prefs = WingPreferences()
+        prefs.screenshotShelf = true
+        return WingStore(unsaved: prefs)
+    }()
+    private let isSaved: Bool
+
     @Published var prefs: WingPreferences {
         didSet {
-            guard prefs != oldValue else { return }
+            guard isSaved, prefs != oldValue else { return }
             if let data = try? JSONEncoder().encode(prefs) { UserDefaults.standard.set(data, forKey: Self.key) }
         }
     }
 
     private static let versionKey = "wingPreferencesVersion"
 
+    private init(unsaved prefs: WingPreferences) {
+        isSaved = false
+        self.prefs = prefs
+    }
+
     private init() {
+        isSaved = true
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode(WingPreferences.self, from: data) {
             prefs = decoded

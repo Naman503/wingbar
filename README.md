@@ -72,6 +72,15 @@ The move engine never acts while the menu bar is hidden (full-screen apps) or wh
 - **Left Wing mode** keeps every hidden icon out of the menu bar, so they show only in the Left Wing.
 - Per icon: show in the Left Wing, only in the overflow, or not at all; put it in a **group** (one Left Wing spot with a symbol, opening the rest); keep its picture **live**.
 
+### 📸 Screenshots under the notch
+
+Off by default; turn it on in **Settings › Screenshots**.
+
+- Every new screenshot is **saved at once, copied, and shown** under the notch for a few seconds.
+- **Rest the pointer on the notch** to see the recent ones, newest first. **Drag** one into any app (the file stays in its folder) or **click** to copy it. Buttons mark it up in Preview or move it to the Trash; the pin keeps the shelf open.
+- To save at once, Wingbar turns off macOS's corner preview and puts your setting back when you turn this off.
+- The system tells Wingbar when the screenshots folder changes, so nothing runs in between, and previews are only in memory while the shelf is open.
+
 ### 🎛️ Customize
 
 <p>

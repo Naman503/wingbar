@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **Screenshots under the notch** (off by default; Settings › Screenshots). Each new screenshot is saved at once, copied, and shown under the notch for a few seconds. Rest the pointer on the notch to see the recent ones: drag one anywhere, click to copy, or mark it up or move it to the Trash. While it's on, the notch opens screenshots instead of the hidden icons.
+
 ## 0.4.4: 2026-12-22
 
 ### Fixed

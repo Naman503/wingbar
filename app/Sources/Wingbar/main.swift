@@ -1,5 +1,7 @@
 import AppKit
 
+if ShelfCheck.isAsked { ShelfCheck.run() }
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
