@@ -1,6 +1,6 @@
 # Wingbar: notes for working on it
 
-- **Check:** `cd app && swift build && swift test` (57 tests in WingbarCore).
+- **Check:** `cd app && swift build && swift test` (58 tests in WingbarCore).
 - **Build, sign, install:** `cd app && SIGN_IDENTITY=EF76C3B37CC3CB35656A065E38DD12C5444E2B5F scripts/bundle.sh release`,
   then quit Wingbar, `ditto build/Wingbar.app /Applications/Wingbar.app`, `open /Applications/Wingbar.app`.
 - **Screenshot shelf check:** `Wingbar --check-shelf=<folder of copied screenshots>` (`cp -p` keeps the mark macOS
@@ -24,5 +24,6 @@
 - **During Space swipes the Dock draws copies of Wingbar's own panels** at the menu bar's level (owner "Dock").
   They are not the menu bar: never count them, in the app or in the test. Between full-screen apps macOS shows
   no status icons at all. In full screen "the bar is showing" means `MenuBarState.barInPlace()`.
-- After restarting Wingbar, visit a desktop before testing full screen: it has no icons to show until it has
-  scanned a visible bar, so a "nothing appeared" result would mean nothing.
+- After restarting Wingbar in full screen, give it ~10 s before testing: it reads the icons once by position
+  (`rescan`'s `early`), and properly at the first reveal.
+- The shelf keeps an invisible window exactly over the notch, always on screen at full opacity: not the Left Wing.

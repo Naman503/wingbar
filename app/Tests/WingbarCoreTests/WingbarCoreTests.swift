@@ -65,6 +65,23 @@ final class ItemMatcherTests: XCTestCase {
         XCTAssertEqual(items.map(\.id), ["b.Stats|", "b.Stats|#1"])
     }
 
+    /// Started in a full-screen app: no window is on screen, so only position says
+    /// which icons are hidden. Without `barHidden` every icon would look hidden.
+    func testHiddenBarJudgesByPosition() {
+        let extras = [
+            StatusExtra(frame: CGRect(x: 900, y: 7.5, width: 24, height: 24), pid: 1, appName: "Under", bundleID: "a", title: "", identifier: nil),
+            StatusExtra(frame: CGRect(x: 1200, y: 7.5, width: 24, height: 24), pid: 2, appName: "Right", bundleID: "b", title: "", identifier: nil),
+        ]
+        let windows = [
+            StatusWindow(windowID: 1, frame: CGRect(x: 896, y: 0, width: 32, height: 39), isOnScreen: false),
+            StatusWindow(windowID: 2, frame: CGRect(x: 1196, y: 0, width: 32, height: 39), isOnScreen: false),
+        ]
+        let hidden = ItemMatcher.match(windows: windows, extras: extras, notch: notch, barHidden: true)
+        XCTAssertEqual(hidden.map(\.placement), [.underNotch, .visible])
+        let shown = ItemMatcher.match(windows: windows, extras: extras, notch: notch)
+        XCTAssertEqual(shown.map(\.placement), [.underNotch, .offScreen])
+    }
+
     func testWithoutAccessibilityDrawnWindowsAreUnknown() {
         let windows = [
             StatusWindow(windowID: 1, frame: CGRect(x: 1100, y: 0, width: 30, height: 39), isOnScreen: true),

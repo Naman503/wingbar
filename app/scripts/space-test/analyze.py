@@ -1,12 +1,17 @@
 import sys
+NOTCH=(790,1010)  # 14" MacBook Pro at 1800 pt wide
 rows=[]; marks=[]
 for line in open(sys.argv[1] if len(sys.argv)>1 else 'run.csv'):
     p=line.rstrip('\n').split(',',5)
     if p[1]=='MARK': marks.append((float(p[0]),p[2])); continue
     t,sid,st,bar,py=float(p[0]),int(p[1]),int(p[2]),int(p[3]),int(p[4])
     wins=[w.split(':') for w in p[5].split()] if len(p)>5 and p[5] else []
-    W=any(int(w)>30 and float(a)>0.5 for w,a,x,*_ in wins)
-    G=any(int(w)<=30 and float(a)>0.5 for w,a,x,*_ in wins)
+    # By place, not width: a Left Wing with one icon is as narrow as the gap icon.
+    # The shelf's invisible hover window, as wide as the notch (it slides along in
+    # swipes), is neither.
+    on=[(int(w),int(x)) for w,a,x,*_ in wins if float(a)>0.5 and int(w)!=NOTCH[1]-NOTCH[0]]
+    W=any(x+w<=NOTCH[0]+2 for w,x in on)
+    G=any(x>=NOTCH[1]-2 for w,x in on)
     rows.append((t,sid,st,bar,py,W,G))
 def edges(i):
     out=[]; prev=None

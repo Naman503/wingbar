@@ -30,20 +30,20 @@ enum MenuBarScanner {
     /// - Parameters:
     ///   - ownWindows: window IDs of Wingbar's own status items.
     ///   - notch: read on the main thread (NSScreen isn't safe elsewhere).
-    static func scan(excluding ownWindows: Set<UInt32>, notch: NotchGeometry?) -> ScanResult {
+    static func scan(excluding ownWindows: Set<UInt32>, notch: NotchGeometry?, barHidden: Bool = false) -> ScanResult {
         let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
         let windows = statusWindows(in: list).filter { !ownWindows.contains($0.windowID) }
         noteIcons(Set(windows.map(\.windowID)))
         let (extras, elements) = statusExtras()
         let own = getpid()
-        let items = ItemMatcher.match(windows: windows, extras: extras, notch: notch).filter { $0.pid != own }
+        let items = ItemMatcher.match(windows: windows, extras: extras, notch: notch, barHidden: barHidden).filter { $0.pid != own }
         return ScanResult(items: items, elements: elements, notch: notch, barWindows: WindowServerEvents.menuBarWindows(in: list))
     }
 
     /// Async wrapper so a slow app's accessibility replies never block the UI.
-    static func scanInBackground(excluding ownWindows: Set<UInt32>) async -> ScanResult {
+    static func scanInBackground(excluding ownWindows: Set<UInt32>, barHidden: Bool = false) async -> ScanResult {
         let notch = await MainActor.run { currentNotch() }
-        return await Task.detached(priority: .userInitiated) { scan(excluding: ownWindows, notch: notch) }.value
+        return await Task.detached(priority: .userInitiated) { scan(excluding: ownWindows, notch: notch, barHidden: barHidden) }.value
     }
 
     static func debugDescription(excluding ownWindows: Set<UInt32>) -> String {

@@ -11,7 +11,11 @@
 
 ### Changed
 - **Much less work in the background.** In a full-screen app Wingbar no longer asks every app for its icons, follows the pointer, or reads the front app's menus while the menu bar is hidden; elsewhere it looks less often, as macOS says when something changes. Icons that didn't change aren't drawn again, and logs are written in the background.
+- **Reveals do less before showing.** In full screen the Left Wing is switched on first; measuring the bar and writing the log come after it. The log now says how far behind macOS's own signal it was (1–28 ms in 12 test reveals), or that the backup check found the bar.
 - **A smoother shelf.** It moves at up to 120 frames a second, opens with its pictures already there, and goes on from where it is when opened while folding away. Lists stay where they were scrolled to when something is added, and a mouse wheel glides.
+
+### Fixed
+- **Empty Left Wing after starting in a full-screen app.** Until the menu bar was first shown, Wingbar kept asking every app for its icons every few seconds and threw the answers away. It now reads them once, judging by position, and the first reveal has them.
 
 ## 0.4.4: 2026-12-22
 

@@ -75,7 +75,10 @@ public enum ItemMatcher {
     /// pairByOverlap for how one is chosen). Every status item has an AX element,
     /// so leftover windows are stale entries; they're listed (as "Unknown") only
     /// when there are no extras at all, i.e. without Accessibility permission.
-    public static func match(windows: [StatusWindow], extras: [StatusExtra], notch: NotchGeometry?) -> [MenuBarItem] {
+    ///
+    /// `barHidden`: the bar isn't drawn (a full-screen app), so no window is on
+    /// screen and that says nothing about an icon; only its position counts.
+    public static func match(windows: [StatusWindow], extras: [StatusExtra], notch: NotchGeometry?, barHidden: Bool = false) -> [MenuBarItem] {
         var items = [MenuBarItem]()
         var seen = [String: Int]()
 
@@ -106,7 +109,7 @@ public enum ItemMatcher {
             } else if let span = notch?.notchSpan, extra.frame.maxX <= span.lowerBound {
                 // Status icons are never drawn left of the notch, whatever the window says.
                 placement = .offScreen
-            } else if window?.isOnScreen == false {
+            } else if !barHidden, window?.isOnScreen == false {
                 placement = .offScreen
             } else {
                 placement = .visible

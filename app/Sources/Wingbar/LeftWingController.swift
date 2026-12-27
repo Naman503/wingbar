@@ -506,7 +506,6 @@ final class LeftWingController {
         lastSpaceChangeAt = started
         lastSpaceHidden = hiddenHere
         if swipeUntil > started { swipeUntil = started.addingTimeInterval(0.3) }
-        pointerAtTopAt = nil
         for panel in [desktopWing, fullScreenWing, desktopGap, fullScreenGap, notchPanel] { panel.spaceChanged() }
         closeOverflow()
         setAutoHiding(hiddenHere)
@@ -570,13 +569,11 @@ final class LeftWingController {
     /// rate for the next moment so the Left Wing appears with it, not after it.
     private var revealBoost: Timer?
 
-    private var willShowAt: Date?
 
     private func menuBarWillShow() {
         // Also sent constantly on desktops (app and tab switches): nothing to do there.
         guard autoHiding, !menuBarVisible else { return }
         if barEvents { return } // the bar's own show event follows within a few ms
-        willShowAt = Date()
         revealBoost?.invalidate()
         let until = Date().addingTimeInterval(0.4)
         revealBoost = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
@@ -601,6 +598,8 @@ final class LeftWingController {
     /// Which way the running bar check is looking: one burst of 20+ events
     /// (one per bar window) needs only one check.
     private var barCheckShowing: Bool?
+    /// When macOS said the bar appeared, to log how far behind it the Left Wing is.
+    private var barSignalAt: Date?
 
     /// The pointer is where a full-screen reveal starts (or near it).
     private var pointerNearTop: Bool {
@@ -610,6 +609,7 @@ final class LeftWingController {
 
     private func barWindowShown() {
         guard !menuBarVisible else { return }
+        let signalAt = Date()
         // The brief bar macOS draws on arriving in a full-screen app (see spaceDidChange).
         if autoHiding, Date().timeIntervalSince(lastSpaceChangeAt) < 0.4, !pointerNearTop { return }
         // Not a reveal by the pointer: a swipe between Spaces, or one that bounces
@@ -628,6 +628,7 @@ final class LeftWingController {
         if barCheckShowing == true, barCheck?.isValid == true { return }
         barCheck?.invalidate()
         barCheckShowing = true
+        barSignalAt = signalAt
         // The bar is drawn ~12 ms after this signal; show the Left Wing once it
         // is, so a window that isn't the bar can never bring it up.
         var tries = 0
@@ -722,31 +723,33 @@ final class LeftWingController {
     /// `fade`: nil = fade in full screen (the bar slides), false = at once.
     private func setMenuBarVisible(_ visible: Bool, fade: Bool? = nil) {
         let appeared = visible && !menuBarVisible
-        if autoHiding, visible != menuBarVisible, let screen = NSScreen.screens.first {
-            let fromTop = Int(screen.frame.maxY - NSEvent.mouseLocation.y)
-            Diag.log("wing.log", visible ? "full screen: bar shown (pointer \(fromTop) pt from top; drawn: \(MenuBarState.drawnStatusWindows()))"
-                                         : "full screen: bar hidden (pointer \(fromTop) pt from top)")
-        }
+        let changed = visible != menuBarVisible
         menuBarVisible = visible
         if appeared && autoHiding {
             pointerLeftAt = nil
             missedScan = false // there's one below, once the bar is in its place
-            _ = MenuBarState.appMenusMaxX()
-            revealedHeight = MenuBarState.revealedHeight(minimum: sections.icon.button?.window?.frame.height ?? 38)
         }
         // In full screen the Left Wing fades with the bar sliding in and out; on a
         // desktop it simply follows.
-        let t0 = Date()
         applyVisibility(fade: fade ?? autoHiding)
-        if appeared, autoHiding, let willShowAt, t0.timeIntervalSince(willShowAt) > 0.06 {
-            let signal = "\(Int(t0.timeIntervalSince(willShowAt) * 1000)) ms after the window server's signal (slow)"
-            Diag.log("wing.log", "reveal: seen \(signal); showing took \(Int(Date().timeIntervalSince(t0) * 1000)) ms; panel on screen before: \(fullScreenWing.isVisible), on this Space: \(fullScreenWing.isOnActiveSpace)")
+        // Everything below waits until the Left Wing is on: it isn't needed for it.
+        if autoHiding, changed, let screen = NSScreen.screens.first {
+            let shownAt = Date()
+            let pointer = "pointer \(Int(screen.frame.maxY - NSEvent.mouseLocation.y)) pt from top"
+            if !visible {
+                Diag.log("wing.log", "full screen: bar hidden (\(pointer))")
+            } else if let barSignalAt {
+                Diag.log("wing.log", "full screen: bar shown; Left Wing on \(Int(shownAt.timeIntervalSince(barSignalAt) * 1000)) ms after macOS's signal (\(pointer))")
+            } else {
+                // No signal: say which windows were taken for the bar.
+                Diag.log("wing.log", "full screen: bar shown, found by the backup check (\(pointer); drawn: \(MenuBarState.drawnStatusWindows()))")
+            }
         }
-        if appeared { willShowAt = nil }
-        if appeared, autoHiding, let at = pointerAtTopAt {
-            Diag.log("wing.log", "bar revealed; Left Wing shown \(Int(Date().timeIntervalSince(at) * 1000)) ms after the pointer reached the top")
+        barSignalAt = nil
+        if appeared && autoHiding {
+            _ = MenuBarState.appMenusMaxX()
+            revealedHeight = MenuBarState.revealedHeight(minimum: sections.icon.button?.window?.frame.height ?? 38)
         }
-        if !visible || appeared { pointerAtTopAt = nil }
         // Placements read while the bar was hidden say "not drawn" for every icon;
         // read them again once it has finished sliding in.
         if appeared && autoHiding {
@@ -774,13 +777,9 @@ final class LeftWingController {
         }
     }
 
-    /// When the pointer reached the top edge (for timing the reveal in wing.log).
-    private var pointerAtTopAt: Date?
-
     private func pointerMovedWhileHiding() {
         guard let screen = NSScreen.screens.first else { return }
         let fromTop = screen.frame.maxY - NSEvent.mouseLocation.y
-        if fromTop <= 2, !menuBarVisible, pointerAtTopAt == nil { pointerAtTopAt = Date() }
         if !barEvents, (fromTop <= 60 || menuBarVisible), revealTimer == nil {
             revealTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.checkReveal() }
@@ -842,19 +841,28 @@ final class LeftWingController {
         }
     }
 
+    /// A scan has been taken with the bar showing (see `rescan`).
+    private var scannedShownBar = false
+
     private func rescan() {
-        if isBarAway { missedScan = true; return }
+        // Started in a full-screen app: read the icons once anyway, by position, so
+        // the first reveal has them. A proper scan follows when the bar shows.
+        let early = autoHiding && !menuBarVisible && !scannedShownBar
+        if early || isBarAway { missedScan = true }
+        if isBarAway, !early { return }
         if Date() < swipeUntil { return rescan(after: .milliseconds(400)) }
         let own = sections.ownWindowIDs
         scanGeneration += 1
         let generation = scanGeneration
         Task {
-            let result = await MenuBarScanner.scanInBackground(excluding: own)
+            let result = await MenuBarScanner.scanInBackground(excluding: own, barHidden: early)
             // A newer scan already landed; this one is stale.
             guard generation > appliedGeneration else { return }
             // With the bar hidden, every icon reads as "not drawn"; keep the last
             // scan taken while it showed.
-            if !barShowing { return }
+            let shown = barShowing
+            if early ? shown : !shown { return }
+            if shown { scannedShownBar = true }
             let firstScan = appliedGeneration == 0
             appliedGeneration = generation
             scan = result
