@@ -47,22 +47,94 @@ final class RowScrollView: NSScrollView {
 
     override func layout() {
         super.layout()
+        guard fade.frame != bounds else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         fade.frame = bounds
         let soft = ShelfView.margin / max(bounds.width, 1)
         fade.locations = [0, soft, 1 - soft, 1].map { NSNumber(value: Double($0)) }
+        CATransaction.commit()
+    }
+
+    private var most: CGFloat { max(0, (documentView?.frame.width ?? 0) - contentView.bounds.width) }
+    /// Where a mouse wheel's last step is taking it.
+    private var goal: (x: CGFloat, until: Date)?
+
+    /// Where it's scrolled to, kept when its cards are made anew.
+    var offset: CGFloat {
+        get { contentView.bounds.minX }
+        set {
+            contentView.scroll(to: NSPoint(x: min(max(newValue, 0), most), y: contentView.bounds.minY))
+            reflectScrolledClipView(contentView)
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), let document = documentView else { return super.scrollWheel(with: event) }
-        let step = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 24)
-        let most = max(0, document.frame.width - contentView.bounds.width)
-        contentView.scroll(to: NSPoint(x: min(max(contentView.bounds.minX - step, 0), most), y: contentView.bounds.minY))
+        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return super.scrollWheel(with: event) }
+        if event.hasPreciseScrollingDeltas || Motion.isReduced {
+            goal = nil
+            offset -= event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 24)
+            return
+        }
+        // A wheel moves in jumps: glide there, each step going on from where the last one leads.
+        let from = goal.flatMap { $0.until > Date() ? $0.x : nil } ?? offset
+        let x = min(max(from - event.scrollingDeltaY * 40, 0), most)
+        goal = (x, Date().addingTimeInterval(0.22))
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            contentView.animator().setBoundsOrigin(NSPoint(x: x, y: contentView.bounds.minY))
+        }
         reflectScrolledClipView(contentView)
     }
 }
 
 private final class Flipped: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// A row of possibly hundreds of cards, of which only those in sight exist.
+final class LongRow: NSView {
+    private let count: Int
+    private let make: (Int) -> NSView
+    private var cards: [Int: NSView] = [:]
+    override var isFlipped: Bool { true }
+
+    init(count: Int, height: CGFloat, make: @escaping (Int) -> NSView) {
+        self.count = count
+        self.make = make
+        super.init(frame: NSRect(x: 0, y: 0, width: ShelfView.margin * 2 + CGFloat(count) * Self.step - ShelfView.gap, height: height))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    private static let step = ShelfCard.size.width + ShelfView.gap
+
+    func follow(_ scroll: NSScrollView) {
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(fill), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        fill()
+    }
+
+    @objc private func fill() {
+        guard let clip = superview as? NSClipView, count > 0 else { return }
+        // Two more on each side, so none is made in the middle of being looked at.
+        let width = max(clip.bounds.width, enclosingScrollView?.frame.width ?? 0)
+        let first = max(0, min(count - 1, Int((clip.bounds.minX - ShelfView.margin) / Self.step) - 2))
+        let last = min(count - 1, Int((clip.bounds.minX + width) / Self.step) + 2)
+        let wanted = first...max(first, last)
+        for (i, card) in cards where !wanted.contains(i) {
+            card.removeFromSuperview()
+            cards[i] = nil
+        }
+        for i in wanted where cards[i] == nil {
+            let card = make(i)
+            card.setFrameOrigin(NSPoint(x: ShelfView.margin + CGFloat(i) * Self.step, y: ShelfView.room))
+            addSubview(card)
+            cards[i] = card
+        }
+    }
 }
 
 /// The open shelf: its tabs, and a row of cards for the chosen one.
@@ -157,19 +229,35 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
             pill.setAccessibilitySelected(item == tab)
             let frame = NSRect(x: left, y: 8, width: pill.width, height: Pill.height)
             left += frame.width + 2
-            if animated, !Motion.isReduced {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.22
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    pill.animator().frame = frame
-                }
-            } else {
-                pill.frame = frame
-            }
+            if animated { Motion.move(pill, to: frame) } else { pill.frame = frame }
         }
     }
 
+    /// The tab the row was made for, and its cards, used again when only a few changed.
+    private var builtTab: ShelfTab?
+    private var fileCards: [URL: FileCard] = [:]
+
+    private func fileCard(_ url: URL, _ details: String, ending: [(String, String, () -> Void)]) -> FileCard {
+        if let card = fileCards[url] {
+            card.say(details)
+            return card
+        }
+        return FileCard(url, details: details, host: host, ending: ending)
+    }
+
     private func rebuild() {
+        let isSame = builtTab == tab
+        builtTab = tab
+        let offset = isSame ? (body as? RowScrollView)?.offset ?? 0 : 0
+        if !isSame { fileCards = [:] }
+        defer {
+            let shown = (body as? RowScrollView)?.documentView?.subviews ?? []
+            fileCards = Dictionary(shown.compactMap { $0 as? FileCard }.map { ($0.url, $0) }, uniquingKeysWith: { a, _ in a })
+            if offset > 0, let row = body as? RowScrollView {
+                row.layoutSubtreeIfNeeded()
+                row.offset = offset
+            }
+        }
         placeTabs(animated: window != nil)
         folder.isHidden = tab == .texts || tab == .parked || tab == .mac
         pin.setFrameOrigin(NSPoint(x: bounds.width - Self.margin - (tab == .mac ? 24 : 52), y: 8))
@@ -187,7 +275,7 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
             case .refused: body = empty("macOS keeps your Downloads folder closed to Wingbar", button: "Open System Settings")
             case let .files(files):
                 body = files.isEmpty ? empty("Nothing in Downloads") : cards(files.map { file in
-                    FileCard(file.url, details: file.details(now: Date()), host: host, ending: [
+                    fileCard(file.url, file.details(now: Date()), ending: [
                         ("folder", "Show in Finder", { [weak self] in self?.host?.reveal(file.url) }),
                         ("arrow.up.forward", "Open", { [weak self] in self?.host?.open(file.url) }),
                     ])
@@ -195,13 +283,13 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
             }
         case .texts:
             body = contents.isTextRefused ? empty("macOS keeps copied text from Wingbar", button: "Open System Settings")
-                : contents.texts.isEmpty ? empty("Text you copy from now on waits here, until Wingbar quits")
-                : cards(contents.texts.map { TextCard($0, host: host) })
+                : contents.texts.isEmpty ? empty("Text you copy waits here for 7 days")
+                : textRow(contents.texts)
         case .parked:
             let zone = ParkingZone()
             self.zone = zone
             body = cards([zone] + contents.parked.map { file in
-                FileCard(file.url, details: file.url.deletingLastPathComponent().lastPathComponent, host: host, ending: [
+                fileCard(file.url, file.url.deletingLastPathComponent().lastPathComponent, ending: [
                     ("xmark", "Stop keeping it here", { [weak self] in self?.host?.unpark([file]) }),
                     ("folder", "Show in Finder", { [weak self] in self?.host?.reveal(file.url) }),
                 ])
@@ -253,6 +341,14 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
         }
         let scroll = RowScrollView(document)
         scroll.frame = bodyFrame
+        return scroll
+    }
+
+    private func textRow(_ texts: [CopiedText]) -> NSView {
+        let row = LongRow(count: texts.count, height: Self.bodyHeight) { [weak self] in TextCard(texts[$0], host: self?.host) }
+        let scroll = RowScrollView(row)
+        scroll.frame = bodyFrame
+        row.follow(scroll)
         return scroll
     }
 

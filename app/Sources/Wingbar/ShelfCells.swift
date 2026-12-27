@@ -378,7 +378,14 @@ final class ShelfTile: ShelfCard {
         setAccessibilityHelp("Press to copy")
         guard !hasPicture else { return }
         if shot.isRecording {
-            Thumbnail.icon(shot.url, size: NSSize(width: 240, height: 240)) { [weak self] in self?.set($0, of: shot) }
+            if let image = Thumbnail.ready(shot.url, filling: Self.size) {
+                set(image, of: shot)
+            } else {
+                Thumbnail.icon(shot.url, size: NSSize(width: 240, height: 240)) { [weak self] image in
+                    if let image { Thumbnail.keep(image, of: shot.url, filling: Self.size) }
+                    self?.set(image, of: shot, fades: true)
+                }
+            }
             if let item = MDItemCreateWithURL(nil, shot.url as CFURL), let seconds = MDItemCopyAttribute(item, kMDItemDurationSeconds) as? Double {
                 length.text = String(format: "▶ %d:%02d", Int(seconds) / 60, Int(seconds) % 60)
             } else {
@@ -386,17 +393,22 @@ final class ShelfTile: ShelfCard {
             }
             length.setFrameOrigin(NSPoint(x: Self.size.width - length.frame.width - 6, y: Self.size.height - 23))
         } else {
-            loading = Thumbnail.load(shot.url, filling: Self.size) { [weak self] in self?.set($0, of: shot) }
+            if let image = Thumbnail.ready(shot.url, filling: Self.size) { return set(image, of: shot) }
+            loading = Thumbnail.load(shot.url, filling: Self.size) { [weak self] in self?.set($0, of: shot, fades: true) }
         }
     }
 
-    private func set(_ image: CGImage?, of shot: Screenshot) {
+    private func set(_ image: CGImage?, of shot: Screenshot, fades: Bool = false) {
         guard self.shot == shot else { return }
         // A sliver (a slip of the mouse) is shown as it is, not blown up.
         let isSmall = image.map { CGFloat(min($0.width, $0.height)) < Self.size.height } ?? false
         face.layer?.contentsScale = 2
         face.layer?.contentsGravity = isSmall ? .center : .resizeAspectFill
         face.layer?.contents = image
+        guard fades, image != nil, !Motion.isReduced else { return }
+        let fade = CATransition()
+        fade.duration = 0.15
+        face.layer?.add(fade, forKey: "contents")
     }
 
     /// Drops the picture, so a tile out of sight holds nothing.
@@ -523,6 +535,21 @@ final class FileCard: ShelfCard {
     private let details = ShelfStyle.label(10.5, ShelfStyle.quiet)
     private let ending: [(String, String, () -> Void)]
 
+    /// Changed since, as a download that's still coming in.
+    func say(_ text: String) {
+        guard details.stringValue != text else { return }
+        details.stringValue = text
+        setAccessibilityLabel("\(url.lastPathComponent), \(text)")
+        loadIcon()
+    }
+
+    private func loadIcon() {
+        let url = url
+        Thumbnail.icon(url, size: NSSize(width: 52, height: 36)) { [weak self] image in
+            self?.icon.image = image.map { NSImage(cgImage: $0, size: .zero) } ?? NSWorkspace.shared.icon(forFile: url.path)
+        }
+    }
+
     /// `ending`: symbol, words and action of its buttons, from the right.
     init(_ url: URL, details text: String, host: ShelfHost?, ending: [(String, String, () -> Void)]) {
         self.url = url
@@ -541,9 +568,7 @@ final class FileCard: ShelfCard {
         toolTip = url.lastPathComponent
         setAccessibilityLabel("\(url.lastPathComponent), \(text)")
         setAccessibilityHelp("Press to copy the file")
-        Thumbnail.icon(url, size: NSSize(width: 52, height: 36)) { [weak self] image in
-            self?.icon.image = image.map { NSImage(cgImage: $0, size: .zero) } ?? NSWorkspace.shared.icon(forFile: url.path)
-        }
+        loadIcon()
     }
 
     required init?(coder: NSCoder) { fatalError() }

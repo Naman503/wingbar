@@ -6,8 +6,12 @@
 - **A shelf under the notch** (off by default; Settings › Shelf). Each new screenshot is saved at once, copied, and shown under the notch for a few seconds. Rest the pointer on the notch to see the recent ones: drag one anywhere, click to copy, or mark it up or move it to the Trash. While it's on, the notch opens screenshots instead of the hidden icons. The shelf grows out of the notch and folds back into it, and keeps still when Reduce Motion is on.
   - Screen recordings sit beside the screenshots. Pick several to drag or copy them together, and rest the pointer on one to see it large.
   - **Copy the text in a picture**, and **hide private details**: phone and card numbers, codes, email addresses and keys are found and covered for you, in a new picture. Both work on this Mac only.
-  - **Downloads**: the latest files, ready to drag. **Text**: the last 50 pieces of copied text, in memory only, without what password managers mark as secret. **Parked**: drag files to the notch and take them out later.
+  - **Downloads**: the latest files, ready to drag. **Text**: what you copied in the last 7 days, encrypted on this Mac so it survives a restart, without what password managers mark as secret. **Parked**: drag files to the notch and take them out later.
   - **Mac**: what fills the memory, app by app, with a line where it runs out; quit an app right there. Also storage, processor, battery, and servers left running, with a way to stop forgotten ones and clear build caches, always asking first. Says so when memory runs out.
+
+### Changed
+- **Much less work in the background.** In a full-screen app Wingbar no longer asks every app for its icons, follows the pointer, or reads the front app's menus while the menu bar is hidden; elsewhere it looks less often, as macOS says when something changes. Icons that didn't change aren't drawn again, and logs are written in the background.
+- **A smoother shelf.** It moves at up to 120 frames a second, opens with its pictures already there, and goes on from where it is when opened while folding away. Lists stay where they were scrolled to when something is added, and a mouse wheel glides.
 
 ## 0.4.4: 2026-12-22
 

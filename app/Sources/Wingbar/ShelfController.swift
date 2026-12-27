@@ -37,6 +37,8 @@ final class ShelfController: ShelfHost {
     private var pointerInPanel = false
     /// The one pending open or close.
     private var pending: Task<Void, Never>?
+    private var preparing: Task<Void, Never>?
+    private var forgetting: Task<Void, Never>?
     private var clickMonitor: Any?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
@@ -47,7 +49,7 @@ final class ShelfController: ShelfHost {
     init(checking folder: URL? = nil) {
         isCheck = folder != nil
         watcher = ScreenshotWatcher(folder: folder)
-        clipboard = ClipboardWatcher(board: folder == nil ? .general : NSPasteboard(name: .init("wingbar-check")))
+        clipboard = ClipboardWatcher(board: folder == nil ? .general : NSPasteboard(name: .init("wingbar-check")), vault: folder == nil ? TextVault() : nil)
         parked = ParkedFiles(key: folder == nil ? "parkedFiles" : nil)
         mac = MacMonitor(defaults: folder == nil ? .standard : nil)
         downloadsFolder = folder?.appendingPathComponent("downloads", isDirectory: true)
@@ -189,6 +191,14 @@ final class ShelfController: ShelfHost {
         pending?.cancel()
         guard mode != .open else { return }
         let delay = max(prefs.notchHoverDelay, 0.1)
+        // Passing by costs nothing; staying gets the first pictures ready while waiting.
+        preparing?.cancel()
+        preparing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.06))
+            guard !Task.isCancelled, let self, self.pointerInNotch else { return }
+            Thumbnail.prepare(self.watcher.screenshots.prefix(6).filter { !$0.isRecording }.map(\.url), filling: ShelfCard.size)
+            self.forgetPicturesSoon()
+        }
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, self.pointerInNotch else { return }
@@ -204,6 +214,7 @@ final class ShelfController: ShelfHost {
         pending?.cancel()
         watcher.checkFolder()
         parked.refresh()
+        clipboard.dropOld()
         let tabs = shownTabs
         if let new { tab = new } else if Date().timeIntervalSince(closedAt) > 60 { tab = .shots }
         if !tabs.contains(tab) { tab = .shots }
@@ -332,6 +343,7 @@ final class ShelfController: ShelfHost {
     /// For the self-check.
     var state: (mode: String, content: NSView?) { ("\(mode)", panel.contentView) }
     var isReallyShown: Bool { panel.isReallyShown }
+    var shownSize: NSSize { body?.shownSize ?? .zero }
     func losePanel() { panel.orderOut(nil) }
 
     private var body: NotchShape? { panel.contentView?.subviews.first as? NotchShape }
@@ -363,7 +375,10 @@ final class ShelfController: ShelfHost {
         let screen = place.screen.frame
         let x = isCheck ? -20_000 : min(max(place.midX - whole.width / 2, screen.minX), screen.maxX - whole.width)
         // From the notch, or from the small preview when that's what is showing.
-        let start = wasClosed ? Self.folded(place) : panel.frame.size
+        // Opened again while still folding away, it goes on from there.
+        let folded = Self.folded(place)
+        let left = wasClosed ? self.body?.shownSize : nil
+        let start = !wasClosed ? panel.frame.size : left.map { NSSize(width: max($0.width, folded.width), height: max($0.height, 1)) } ?? folded
         if wasClosed {
             panel.orderOut(nil)
             panel.contentView = nil
@@ -423,6 +438,18 @@ final class ShelfController: ShelfHost {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             if self?.mode == .closed { malloc_zone_pressure_relief(nil, 0) }
+        }
+        forgetPicturesSoon()
+    }
+
+    /// Kept a little while for the next look, then the memory goes back.
+    private func forgetPicturesSoon() {
+        forgetting?.cancel()
+        forgetting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            guard !Task.isCancelled, let self, self.mode == .closed else { return }
+            Thumbnail.forgetAll()
+            malloc_zone_pressure_relief(nil, 0)
         }
     }
 

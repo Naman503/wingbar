@@ -79,7 +79,7 @@ Off by default; turn it on in **Settings › Shelf**. Rest the pointer on the no
 - **Screenshots and recordings:** every new screenshot is saved at once, copied, and shown for a few seconds. Drag one anywhere, click to copy, or pick several and drag them together. Rest on one to see it large.
 - **On each picture:** copy the text in it, hide private details, mark it up in Preview, or move it to the Trash.
 - **Downloads:** your latest files, ready to drag.
-- **Text:** the last 50 pieces of text you copied, in memory only. What password managers mark as secret is left out.
+- **Text:** what you copied in the last 7 days (up to 500 pieces), saved encrypted on your Mac only, with the key in your Keychain. What password managers mark as secret is left out.
 - **Parked:** drag files to the notch, take them out later in another app or on another desktop. They stay in their folder.
 - **Mac:** which apps fill the memory, and a line where it runs out. Quit one right there, stop forgotten servers, and see what fills the disk. Stopping and clearing always ask first. Clearing touches caches, Docker's build leftovers and test iPhones whose iOS is gone.
 

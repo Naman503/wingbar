@@ -18,14 +18,16 @@ enum MenuBarState {
     /// can take 200 ms, which held up everything else (a Space change, the
     /// Left Wing hiding). The answer is read in the background and reported
     /// through `onMenusMaxXChange`; until then the last known value is used.
-    static func appMenusMaxX() -> CGFloat? {
+    /// `reading` false: only asks an app whose width isn't known yet. Every
+    /// question makes the front app answer, so there's none while the bar is hidden.
+    static func appMenusMaxX(reading isWanted: Bool = true) -> CGFloat? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         // Our own menus can't be read through accessibility from our main thread
         // (it would be answering itself), so measure them from their titles.
         if app.processIdentifier == getpid() { return ownMenusMaxX() }
         guard AXIsProcessTrusted() else { return nil }
         let pid = app.processIdentifier
-        if !reading.contains(pid) {
+        if isWanted || lastMenusMaxX[pid] == nil, !reading.contains(pid) {
             reading.insert(pid)
             Task.detached(priority: .userInitiated) {
                 let width = readMenusMaxX(pid)
@@ -79,6 +81,8 @@ enum MenuBarState {
         return (unsafeBitCast(conn, to: ConnectionFn.self)(), unsafeBitCast(copy, to: CopySpacesFn.self))
     }()
 
+    private static var screenUUID: (id: UInt32, uuid: String)?
+
     /// Whether the Space showing on the notched screen is a full-screen app's
     /// (type 4), straight from the window server; nil if it can't be read.
     /// Unlike the front app, this is already right when a Space change is reported.
@@ -87,8 +91,12 @@ enum MenuBarState {
               let displays = raw as? [[String: Any]], !displays.isEmpty else { return nil }
         let screen = NSScreen.screens.first { $0.auxiliaryTopLeftArea != nil } ?? NSScreen.screens.first
         let id = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-        let uuid = id.flatMap { CGDisplayCreateUUIDFromDisplayID($0)?.takeRetainedValue() }
-            .map { CFUUIDCreateString(nil, $0) as String }
+        if id != screenUUID?.id {
+            screenUUID = id.flatMap { id in
+                CGDisplayCreateUUIDFromDisplayID(id).map { (id, CFUUIDCreateString(nil, $0.takeRetainedValue()) as String) }
+            }
+        }
+        let uuid = screenUUID?.uuid
         let display = displays.first { ($0["Display Identifier"] as? String) == uuid }
             ?? displays.first { ($0["Display Identifier"] as? String) == "Main" } ?? displays[0]
         guard let current = display["Current Space"] as? [String: Any], let type = current["type"] as? Int else { return nil }

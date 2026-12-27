@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import WingbarCore
 
@@ -72,6 +73,20 @@ enum ShelfCheck {
             await sleep(0.06)
             picture(shelf.state.content, to: out.appendingPathComponent("opening-\(i).png"), isMoving: true)
         }
+        shelf.close()
+        await sleep(0.08)
+        let half = shelf.shownSize
+        shelf.open()
+        expect("opened again while folding away, it goes on from there", half.height > 5 && half.height < ShelfView.size(in: 1512).height && abs(shelf.shownSize.height - half.height) < 60)
+        await sleep(0.8)
+        shelf.close()
+        await sleep(0.6)
+        let again = Date()
+        shelf.open()
+        shelf.state.content?.layoutSubtreeIfNeeded()
+        let ready = tiles(in: shelf.state.content)
+        for tile in ready where !tile.hasPicture { print("     not ready:", tile.shot?.url.lastPathComponent ?? "-") }
+        expect(String(format: "opened again, the pictures are there at once (%.0f ms)", Date().timeIntervalSince(again) * 1000), !ready.isEmpty && ready.allSatisfy(\.hasPicture))
         await sleep(1.2)
         let tiles = tiles(in: shelf.state.content)
         expect("the shelf opens with the newest first", tiles.contains { $0.shot?.url.lastPathComponent == "new.png" })
@@ -151,6 +166,15 @@ enum ShelfCheck {
         if case let .files(files) = view.contents.downloads { expect("downloads are listed, unfinished ones left out", files.count == 7) } else { expect("downloads are listed", false) }
         picture(shelf.state.content, to: out.appendingPathComponent("downloads.png"))
         weigh("downloads")
+        let row = { view.subviews.compactMap { $0 as? RowScrollView }.first }
+        let card = { row()?.documentView?.subviews.compactMap { $0 as? FileCard }.first { $0.url.lastPathComponent == "Notes.txt" } }
+        row()?.offset = 200
+        let kept = card(), late = folder.appendingPathComponent("downloads/Late.txt")
+        try? Data("late".utf8).write(to: late)
+        await sleep(2.6)
+        expect("a new download joins the row, which stays where it was scrolled to",
+               row()?.documentView?.subviews.count == 8 && row()?.offset == 200 && kept != nil && card() === kept)
+        try? FileManager.default.removeItem(at: late)
 
         for text in ["Can you send me the updated price list?", "git push origin HEAD:dev", "https://example.com/orders", "Meeting moved to 4 pm on Tuesday"].reversed() {
             board.clearContents()
@@ -166,6 +190,32 @@ enum ShelfCheck {
         expect("copied text is listed, secrets left out", view.contents.texts.map(\.text).first == "Can you send me the updated price list?" && view.contents.texts.count == 4)
         picture(shelf.state.content, to: out.appendingPathComponent("texts.png"))
         weigh("texts")
+        for i in 0..<300 {
+            // As copied one at a time, with what each needed let go of in between.
+            autoreleasepool {
+                board.clearContents()
+                board.setString("Piece \(i)", forType: .string)
+                shelf.clipboard.look()
+            }
+            if i % 20 == 0 { await sleep(0.01) }
+        }
+        let long = { view.subviews.compactMap { $0 as? RowScrollView }.first }
+        let few = long()?.documentView?.subviews.count ?? 0
+        long()?.offset = 200 * 152
+        await sleep(0.1)
+        let there = long()?.documentView?.subviews.compactMap { $0 as? TextCard } ?? []
+        expect("of 304 texts only those in sight are drawn", view.contents.texts.count == 304 && few > 3 && few < 12 && there.count < 14 && there.contains { $0.item == view.contents.texts[200] })
+        picture(shelf.state.content, to: out.appendingPathComponent("texts-far.png"))
+        weigh("300 texts")
+        let sealed = out.appendingPathComponent("Texts.sealed"), key = SymmetricKey(size: .bits256), saved = view.contents.texts
+        let vault = TextVault(file: sealed, key: key)
+        _ = await vault.load()
+        vault.save(saved, andWait: true)
+        let raw = (try? Data(contentsOf: sealed)) ?? Data(), back = await TextVault(file: sealed, key: key).load()
+        expect("texts come back after a restart", back?.map(\.text) == saved.map(\.text))
+        expect("and can't be read from the file", !raw.isEmpty && raw.range(of: Data("price list".utf8)) == nil && raw.range(of: Data("Piece".utf8)) == nil)
+        vault.save([], andWait: true)
+        expect("and are deleted with the list", !FileManager.default.fileExists(atPath: sealed.path))
 
         let files = (try? DownloadsFolder.recent(in: folder.appendingPathComponent("downloads"), limit: 2)) ?? []
         board.clearContents()

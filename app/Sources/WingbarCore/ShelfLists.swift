@@ -40,9 +40,14 @@ public enum DownloadsFolder {
     }
 }
 
-public struct CopiedText: Equatable, Sendable {
+public struct CopiedText: Equatable, Hashable, Codable, Sendable {
     public let text: String
     public let copied: Date
+
+    public init(text: String, copied: Date) {
+        self.text = text
+        self.copied = copied
+    }
 
     /// On one line, short enough to draw.
     public var line: String {
@@ -50,10 +55,13 @@ public struct CopiedText: Equatable, Sendable {
     }
 }
 
-/// Text copied lately, newest first. Only ever in memory.
+/// Text copied in the last week, newest first.
 public struct CopiedTexts: Equatable, Sendable {
     public private(set) var items: [CopiedText] = []
-    static let limit = 50, longest = 200_000
+    static let limit = 500, longest = 200_000
+    /// Long pieces make room by letting the oldest go sooner.
+    static let limitInAll = 4_000_000
+    public static let lifetime: TimeInterval = 7 * 24 * 3600
 
     public init() {}
 
@@ -71,8 +79,27 @@ public struct CopiedTexts: Equatable, Sendable {
         guard text.utf8.count <= Self.longest, text.contains(where: { !$0.isWhitespace }) else { return false }
         items.removeAll { $0.text == text }
         items.insert(CopiedText(text: text, copied: date), at: 0)
-        if items.count > Self.limit { items.removeLast(items.count - Self.limit) }
+        trim(now: date)
         return true
+    }
+
+    /// Puts back what was saved, behind anything copied meanwhile.
+    public mutating func restore(_ saved: [CopiedText], now: Date) {
+        let known = Set(items.map(\.text))
+        items += saved.filter { !known.contains($0.text) }
+        trim(now: now)
+    }
+
+    /// Lets go of what's older than a week. Returns whether anything went.
+    @discardableResult
+    public mutating func trim(now: Date) -> Bool {
+        let before = items.count
+        var size = 0
+        items = Array(items.prefix(Self.limit).prefix { item in
+            size += item.text.utf8.count
+            return size <= Self.limitInAll && now.timeIntervalSince(item.copied) < Self.lifetime
+        })
+        return items.count != before
     }
 
     public mutating func remove(_ text: String) { items.removeAll { $0.text == text } }

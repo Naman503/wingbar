@@ -38,17 +38,31 @@ final class ShelfListTests: XCTestCase {
         var texts = CopiedTexts()
         XCTAssertFalse(texts.add(" \n", at: Date()))
         XCTAssertFalse(texts.add(String(repeating: "a", count: 300_000), at: Date()))
-        for i in 0..<60 { texts.add("text \(i)", at: Date()) }
-        XCTAssertEqual(texts.items.count, 50)
-        texts.add("text 30", at: Date())
-        XCTAssertEqual(texts.items.first?.text, "text 30")
-        XCTAssertEqual(texts.items.filter { $0.text == "text 30" }.count, 1)
-        texts.remove("text 30")
-        XCTAssertEqual(texts.items.first?.text, "text 59")
+        for i in 0..<560 { texts.add("text \(i)", at: Date()) }
+        XCTAssertEqual(texts.items.count, 500)
+        texts.add("text 300", at: Date())
+        XCTAssertEqual(texts.items.first?.text, "text 300")
+        XCTAssertEqual(texts.items.filter { $0.text == "text 300" }.count, 1)
+        texts.remove("text 300")
+        XCTAssertEqual(texts.items.first?.text, "text 559")
         texts.add("two\n  lines", at: Date())
         XCTAssertEqual(texts.items[0].line, "two lines")
         XCTAssertTrue(CopiedTexts.isPrivate(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]))
         XCTAssertFalse(CopiedTexts.isPrivate(types: ["public.utf8-plain-text", "public.html"]))
+    }
+
+    func testCopiedTextsLastAWeek() {
+        let now = Date(), day: TimeInterval = 24 * 3600
+        var texts = CopiedTexts()
+        texts.add("new", at: now)
+        texts.restore([CopiedText(text: "new", copied: now - day), CopiedText(text: "six days", copied: now - 6 * day), CopiedText(text: "eight days", copied: now - 8 * day)], now: now)
+        XCTAssertEqual(texts.items.map(\.text), ["new", "six days"])
+        XCTAssertFalse(texts.trim(now: now))
+        XCTAssertTrue(texts.trim(now: now + 2 * day))
+        XCTAssertEqual(texts.items.map(\.text), ["new"])
+        // Long pieces: 4 MB in all.
+        for i in 0..<30 { texts.add("\(i)" + String(repeating: "a", count: 190_000), at: now) }
+        XCTAssertEqual(texts.items.count, 21)
     }
 
     func testPrivateText() {

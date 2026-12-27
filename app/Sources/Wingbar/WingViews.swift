@@ -76,7 +76,7 @@ class BarPanel: NSPanel {
 /// One icon, drawn like a native menu bar item: no hover effect, a rounded
 /// highlight while pressed or while its menu is open.
 final class WingButton: NSView {
-    var image: NSImage? { didSet { needsDisplay = true } }
+    var image: NSImage? { didSet { if image !== oldValue { needsDisplay = true } } }
     var scale: CGFloat = 1 { didSet { needsDisplay = true } }
     /// Horizontal inset of the highlight from the button's edges.
     var highlightInset: CGFloat = 0

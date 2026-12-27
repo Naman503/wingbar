@@ -8,6 +8,8 @@ struct ScanResult {
     /// Indexed by `MenuBarItem.extraIndex`.
     var elements: [AXUIElement] = []
     var notch: NotchGeometry?
+    /// The menu bar's own windows, to be told when they show and hide.
+    var barWindows: [UInt32] = []
 
     func element(for item: MenuBarItem) -> AXUIElement? {
         item.extraIndex.flatMap { elements.indices.contains($0) ? elements[$0] : nil }
@@ -29,11 +31,13 @@ enum MenuBarScanner {
     ///   - ownWindows: window IDs of Wingbar's own status items.
     ///   - notch: read on the main thread (NSScreen isn't safe elsewhere).
     static func scan(excluding ownWindows: Set<UInt32>, notch: NotchGeometry?) -> ScanResult {
-        let windows = statusWindows().filter { !ownWindows.contains($0.windowID) }
+        let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows = statusWindows(in: list).filter { !ownWindows.contains($0.windowID) }
+        noteIcons(Set(windows.map(\.windowID)))
         let (extras, elements) = statusExtras()
         let own = getpid()
         let items = ItemMatcher.match(windows: windows, extras: extras, notch: notch).filter { $0.pid != own }
-        return ScanResult(items: items, elements: elements, notch: notch)
+        return ScanResult(items: items, elements: elements, notch: notch, barWindows: WindowServerEvents.menuBarWindows(in: list))
     }
 
     /// Async wrapper so a slow app's accessibility replies never block the UI.
@@ -44,7 +48,7 @@ enum MenuBarScanner {
 
     static func debugDescription(excluding ownWindows: Set<UInt32>) -> String {
         var out = "AX trusted: \(AXIsProcessTrusted())\nown windows: \(ownWindows.sorted())\n\nwindows:\n"
-        for w in statusWindows() { out += "  \(w.windowID) \(w.frame) onScreen=\(w.isOnScreen)\n" }
+        for w in statusWindows(in: CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []) { out += "  \(w.windowID) \(w.frame) onScreen=\(w.isOnScreen)\n" }
         out += "\nextras:\n"
         let started = Date()
         let extras = statusExtras().0
@@ -58,8 +62,7 @@ enum MenuBarScanner {
         return out
     }
 
-    private static func statusWindows() -> [StatusWindow] {
-        let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+    private static func statusWindows(in list: [[String: Any]]) -> [StatusWindow] {
         let own = getpid()
         return list.compactMap { w in
             // Wingbar's own panels (Left Wing, notch hover) sit at the same level.
@@ -77,14 +80,24 @@ enum MenuBarScanner {
         }
     }
 
-    /// Apps found to have no menu bar icons, and when; they're asked again
-    /// only after `quietRecheck`, since most of ~100 running apps never have one.
+    /// Apps found to have no menu bar icons, and when; most of ~100 running apps
+    /// never have one. An icon that appears is a new window on the bar, so they are
+    /// asked again just after one did, and otherwise only after `quietRecheck`.
     nonisolated(unsafe) private static var quietApps = [pid_t: Date]()
     /// Each app's icons from its last good read, reused when a read times out
     /// (busy apps, Electron ones especially) so their icons don't vanish.
     nonisolated(unsafe) private static var lastExtras = [pid_t: [(StatusExtra, AXUIElement)]]()
     private static let cacheLock = NSLock()
-    private static let quietRecheck: TimeInterval = 30
+    private static let quietRecheck: TimeInterval = 300
+    nonisolated(unsafe) private static var iconWindows = Set<UInt32>()
+    nonisolated(unsafe) private static var iconAppearedAt = Date.distantPast
+
+    private static func noteIcons(_ windows: Set<UInt32>) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if !windows.isSubset(of: iconWindows) { iconAppearedAt = Date() }
+        iconWindows = windows
+    }
+
     /// A just-launched app may not have made its icon yet; don't call it quiet.
     private static let launchGrace: TimeInterval = 20
 
@@ -110,7 +123,9 @@ enum MenuBarScanner {
             guard app.processIdentifier != getpid() else { return false }
             cacheLock.lock(); defer { cacheLock.unlock() }
             guard let checked = quietApps[app.processIdentifier] else { return true }
-            return now.timeIntervalSince(checked) > quietRecheck
+            // Its app may answer a moment after the window is there, hence the 30 s.
+            let isRecent = now.timeIntervalSince(iconAppearedAt) < 30
+            return now.timeIntervalSince(checked) > (isRecent ? 8 : quietRecheck)
         }
 
         // Ask apps in parallel: one slow or hung app shouldn't hold up the rest.

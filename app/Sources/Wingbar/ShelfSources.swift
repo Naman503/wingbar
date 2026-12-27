@@ -2,7 +2,8 @@ import AppKit
 import WingbarCore
 
 /// Keeps the text copied lately. macOS has no notice for a new copy, so this
-/// compares one number a second and reads only when it changed.
+/// compares one number a second and reads only when it changed. It's kept for a
+/// week, also over a restart (`TextVault`).
 @MainActor
 final class ClipboardWatcher {
     private(set) var texts = CopiedTexts()
@@ -12,23 +13,84 @@ final class ClipboardWatcher {
     private let board: NSPasteboard
     private var seen = 0
     private var timer: Timer?
+    private let vault: TextVault?
+    /// What was saved is back in the list; until then nothing is written over it.
+    private var isRestored = false
+    private var saving: Task<Void, Never>?
+    private var quitting: NSObjectProtocol?
 
-    init(board: NSPasteboard) { self.board = board }
+    init(board: NSPasteboard, vault: TextVault?) {
+        self.board = board
+        self.vault = vault
+    }
 
     func start() {
         guard timer == nil else { return }
         seen = board.changeCount
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        restore()
+        lookSoon()
+    }
+
+    /// Someone at the Mac copies things; with no key or click for a minute, a look now and then will do.
+    private func lookSoon() {
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        let wait: TimeInterval = idle > 60 ? 3 : 1
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.timer != nil else { return }
+                self.look()
+                self.lookSoon()
+            }
+        }
         // Lets macOS wake for this together with other things.
-        timer.tolerance = 0.4
+        timer.tolerance = wait * 0.4
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
+    /// Turned off: nothing copied stays behind.
     func stop() {
         timer?.invalidate()
         timer = nil
+        saving?.cancel()
+        isRestored = false
+        if let quitting { NotificationCenter.default.removeObserver(quitting) }
+        quitting = nil
         texts.removeAll()
+        vault?.clear()
+    }
+
+    private func restore() {
+        guard let vault else { return }
+        quitting = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRestored else { return }
+                vault.save(self.texts.items, andWait: true)
+            }
+        }
+        Task { [weak self] in
+            guard let saved = await vault.load(), let self, self.timer != nil else { return }
+            self.texts.restore(saved, now: Date())
+            self.isRestored = true
+            if self.texts.items != saved { self.saveSoon() }
+            self.onChange()
+        }
+    }
+
+    /// Several copies in a row are written once.
+    private func saveSoon(after delay: Double = 3) {
+        guard let vault, isRestored else { return }
+        saving?.cancel()
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            vault.save(self.texts.items)
+        }
+    }
+
+    /// Before the list shows. (Copying something does it too.)
+    func dropOld() {
+        if texts.trim(now: Date()) { saveSoon() }
     }
 
     func look() {
@@ -39,11 +101,14 @@ final class ClipboardWatcher {
         let types = board.types ?? []
         guard !isRefused, types.contains(.string), !types.contains(.fileURL), !CopiedTexts.isPrivate(types: types.map(\.rawValue)),
               let text = board.string(forType: .string), texts.add(text, at: Date()) else { return }
+        saveSoon()
         onChange()
     }
 
     func forget(_ text: String?) {
         if let text { texts.remove(text) } else { texts.removeAll() }
+        // What the user takes off the list is gone from the disk at once.
+        saveSoon(after: 0)
         onChange()
     }
 }

@@ -7,6 +7,23 @@ import QuartzCore
 enum Motion {
     static var isReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+    /// macOS plays short animations at 60 frames a second unless asked for all a ProMotion display can do.
+    private static let smooth = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+
+    /// Moves and sizes a view with Core Animation, from where it is seen to be now. (AppKit's
+    /// own frame animation runs on the main thread, and stutters when the Mac is busy.)
+    static func move(_ view: NSView, to frame: NSRect, response: Double = 0.3) {
+        guard view.frame != frame else { return }
+        guard let layer = view.layer, !isReduced else { return view.frame = frame }
+        let seen = layer.presentation() ?? layer, position = seen.position, bounds = seen.bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view.frame = frame
+        CATransaction.commit()
+        layer.add(spring("position", from: position, to: layer.position, response: response, damping: 0.95), forKey: "move")
+        layer.add(spring("bounds", from: bounds, to: layer.bounds, response: response, damping: 0.95), forKey: "size")
+    }
+
     static func spring(_ key: String, from: Any?, to: Any?, response: Double = 0.34, damping: Double = 0.8, delay: Double = 0) -> CASpringAnimation {
         let spring = CASpringAnimation(keyPath: key)
         spring.fromValue = from
@@ -17,6 +34,7 @@ enum Motion {
         spring.duration = spring.settlingDuration
         spring.beginTime = delay > 0 ? CACurrentMediaTime() + delay : 0
         spring.fillMode = .backwards
+        spring.preferredFrameRateRange = smooth
         return spring
     }
 
@@ -28,6 +46,7 @@ enum Motion {
         ease.timingFunction = CAMediaTimingFunction(name: curve)
         ease.beginTime = delay > 0 ? CACurrentMediaTime() + delay : 0
         ease.fillMode = .backwards
+        ease.preferredFrameRateRange = smooth
         return ease
     }
 
@@ -107,6 +126,9 @@ final class NotchShape: NSView {
         let from = Self.path(start, in: bounds.size)
         for layer in [shape, edge] { layer.add(Motion.spring("path", from: from, to: layer.path, response: 0.34, damping: 1), forKey: "grow") }
     }
+
+    /// How much of it is seen now, also halfway through growing or folding away.
+    var shownSize: NSSize { (shape.presentation()?.path ?? shape.path)?.boundingBoxOfPath.size ?? bounds.size }
 
     func shrink(to end: NSSize, done: @escaping @MainActor () -> Void) {
         guard !Motion.isReduced else { return done() }

@@ -1,6 +1,6 @@
 # Wingbar: notes for working on it
 
-- **Check:** `cd app && swift build && swift test` (56 tests in WingbarCore).
+- **Check:** `cd app && swift build && swift test` (57 tests in WingbarCore).
 - **Build, sign, install:** `cd app && SIGN_IDENTITY=EF76C3B37CC3CB35656A065E38DD12C5444E2B5F scripts/bundle.sh release`,
   then quit Wingbar, `ditto build/Wingbar.app /Applications/Wingbar.app`, `open /Applications/Wingbar.app`.
 - **Screenshot shelf check:** `Wingbar --check-shelf=<folder of copied screenshots>` (`cp -p` keeps the mark macOS
@@ -10,6 +10,10 @@
 - **"The shelf doesn't show":** look in `~/Library/Logs/Wingbar/shelf.log` first: each new screenshot, and each time a
   panel wasn't really on screen and was replaced. One kept for hours once stopped being drawn while the rest still
   worked, so the shelf uses a new panel each time it appears (`isReallyShown` asks the window server).
+- **What it costs:** in full screen with the bar hidden it should be close to nothing: no icon scans (`isBarAway`), no
+  pointer monitor, no questions to the front app, a look every 3 s as a backup. Measure with `proc_pid_rusage`
+  (CPU, wake-ups) over 10 s windows, not with `top`. The shelf's movements go through `Motion` (120 frames a second,
+  played outside Wingbar's process); don't animate frames with `animator()`, which stutters on a busy Mac.
 - **Left Wing show/hide timing:** `app/scripts/space-test/run.sh L L L R R R` drives Space switches and
   full-screen reveals and reports how late the Left Wing is vs the native bar, flickers and ghosts. It takes
   over the screen for ~30 s, so ask the user first. Logs: `~/Library/Logs/Wingbar/wing.log`.

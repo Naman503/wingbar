@@ -49,6 +49,7 @@ final class LeftWingController {
     private var revealTimer: Timer?
     private var lastWingLog = ""
     private var monochromeIcons = [pid_t: NSImage]()
+    private var colorIcons = [pid_t: NSImage]()
     /// What rebuild/setUpNotchPanel decided; the panels must match on every Space.
     private var notchShouldShow = false
     /// What the Left Wing's views were last built from; unchanged means no rebuild.
@@ -115,7 +116,7 @@ final class LeftWingController {
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.tick()
+                self.tick(menus: true)
                 // Icons rarely change on an app switch; scan at most every 2 s for them.
                 if Date().timeIntervalSince(self.lastActivationScan) > 2 {
                     self.lastActivationScan = Date()
@@ -128,7 +129,11 @@ final class LeftWingController {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
                 MainActor.assumeIsolated {
-                    if let pid { MenuBarScanner.forget(pid) }
+                    if let pid {
+                        MenuBarScanner.forget(pid)
+                        self?.monochromeIcons[pid] = nil
+                        self?.colorIcons[pid] = nil
+                    }
                     self?.rescan(after: .seconds(1.5))
                     self?.rescan(after: .seconds(5))
                 }
@@ -188,11 +193,7 @@ final class LeftWingController {
                 MainActor.assumeIsolated { self?.setPaused(pause) }
             }
         }
-        // Cheap checks every second: app menu width and menu bar visibility.
-        tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
-        tickTimer?.tolerance = 0.25  // lets macOS batch wake-ups with other timers
+        startTicking()
         restartScanTimer()
         restartImageTimer()
         restartWatchTimer()
@@ -221,6 +222,11 @@ final class LeftWingController {
     /// (any change, or an app launching, quitting or activating, brings them back).
     private var quietScans = 0
     private var lastScanSignature = ""
+    /// The bar is hidden in full screen: its icons all read as "not drawn", so a
+    /// scan now would ask every app and then be thrown away. It's made up for once
+    /// the bar shows.
+    private var isBarAway: Bool { autoHiding && !menuBarVisible && appliedGeneration > 0 }
+    private var missedScan = false
     /// Display asleep or user switched away: nothing to watch.
     private var paused = false
 
@@ -232,11 +238,23 @@ final class LeftWingController {
         scanTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if !self.isRevealing { self.rescan() }
+                if !self.isRevealing, !self.isBarAway { self.rescan() } else if self.isBarAway { self.missedScan = true }
                 self.restartScanTimer()
             }
         }
         scanTimer?.tolerance = interval * 0.2
+    }
+
+    /// Looks at the app menu width and the menu bar now and then. The window server
+    /// says at once when the bar or the Space changes, so this is only a backup;
+    /// without those signals it has to look every second.
+    private func startTicking() {
+        let hasSignals = windowServerSpaces && barEvents
+        tickTimer?.invalidate()
+        tickTimer = Timer.scheduledTimer(withTimeInterval: hasSignals ? 3 : 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        tickTimer?.tolerance = hasSignals ? 1 : 0.25 // lets macOS batch wake-ups with other timers
     }
 
     /// Stops all polling while the displays sleep or the session is inactive.
@@ -250,10 +268,7 @@ final class LeftWingController {
             watchTimer?.invalidate()
             stopRevealTimer()
         } else {
-            tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
-            }
-            tickTimer?.tolerance = 0.25
+            startTicking()
             quietScans = 0
             restartScanTimer()
             restartWatchTimer()
@@ -404,6 +419,11 @@ final class LeftWingController {
         setAlpha(idleGap, 0, fade: false, keepOnScreen: false)
         setAlpha(activeWing, wingOn ? wingAlpha : 0, fade: fade, keepOnScreen: wingReady)
         setAlpha(activeGap, gapOn ? wingAlpha : 0, fade: fade, keepOnScreen: gapReady)
+        updateRevealWatch()
+        if missedScan, !isBarAway, !paused {
+            missedScan = false
+            rescan(after: .milliseconds(400))
+        }
     }
 
     private func setAlpha(_ panel: BarPanel, _ alpha: CGFloat, fade: Bool, keepOnScreen: Bool) {
@@ -576,6 +596,7 @@ final class LeftWingController {
     /// at the top); scans taken now read positions mid-slide, so they wait.
     private var swipeUntil = Date.distantPast
     private var barCheck: Timer?
+    private var swipeCheck: Timer?
 
     /// Which way the running bar check is looking: one burst of 20+ events
     /// (one per bar window) needs only one check.
@@ -594,9 +615,13 @@ final class LeftWingController {
         // Not a reveal by the pointer: a swipe between Spaces, or one that bounces
         // back at the end of the row. This Space's bar stays hidden all through it,
         // so the Left Wing does too (and scans wait: positions are mid-slide). A
-        // bar shown some other way (the keyboard) is picked up by the 1 s check.
+        // bar shown some other way (the keyboard) is picked up by a look just after.
         if autoHiding, !pointerNearTop {
             swipeUntil = Date().addingTimeInterval(1.5)
+            swipeCheck?.invalidate()
+            swipeCheck = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
             return
         }
         swipeUntil = .distantPast // a real reveal: nothing to wait for
@@ -649,20 +674,22 @@ final class LeftWingController {
     }
 
     private func keepPanelsOnActiveSpace() {
-        guard menuBarVisible, MenuBarState.statusIconsDrawn() else { return }
-        if notchShouldShow { notchPanel.showOnActiveSpace() }
+        guard notchShouldShow, menuBarVisible, MenuBarState.statusIconsDrawn() else { return }
+        notchPanel.showOnActiveSpace()
     }
 
-    private func tick() {
+    /// `menus`: the front app changed, so read its menus' width even while the bar is hidden.
+    private func tick(menus: Bool = false) {
         // The kind of Space changed before its notification arrived: handle the
         // change now, fully (it replaces this Space's Left Wing and settles the
         // bar), rather than switching mode with the old Space's bar state.
-        if let fullScreen = MenuBarState.spaceIsFullScreen(),
+        let known = MenuBarState.spaceIsFullScreen()
+        if let fullScreen = known,
            (fullScreen || UserDefaults.standard.bool(forKey: "_HIHideMenuBar")) != autoHiding,
            Date().timeIntervalSince(lastSpaceChangeAt) > 0.5 {
             return spaceDidChange(source: "Space type")
         }
-        let maxX = MenuBarState.appMenusMaxX()
+        let maxX = MenuBarState.appMenusMaxX(reading: menus || !isBarAway)
         // A shown menu bar always has some icon drawn (the clock at least); none
         // drawn means it's hidden, whatever the front app says about full screen.
         // Just after arriving in full screen, the brief bar macOS draws then
@@ -672,7 +699,6 @@ final class LeftWingController {
         // Just after a Space change macOS still reports the old front app (full
         // screen or not), so trust what was decided at the change for a moment.
         // (Only needed when the window server can't say which kind of Space this is.)
-        let known = MenuBarState.spaceIsFullScreen()
         let settling = known == nil && Date().timeIntervalSince(lastSpaceChangeAt) < 0.6
         setAutoHiding(settling ? lastSpaceHidden
             : known.map { $0 || UserDefaults.standard.bool(forKey: "_HIHideMenuBar") } ?? (MenuBarState.isAutoHiding() || !drawn))
@@ -704,6 +730,8 @@ final class LeftWingController {
         menuBarVisible = visible
         if appeared && autoHiding {
             pointerLeftAt = nil
+            missedScan = false // there's one below, once the bar is in its place
+            _ = MenuBarState.appMenusMaxX()
             revealedHeight = MenuBarState.revealedHeight(minimum: sections.icon.button?.window?.frame.height ?? 38)
         }
         // In full screen the Left Wing fades with the bar sliding in and out; on a
@@ -732,10 +760,15 @@ final class LeftWingController {
 
     /// While the bar hides itself, watch the pointer; near the top, check quickly
     /// whether the bar slid down so the Left Wing can appear (and leave) with it.
+    /// When the window server reports the bar, only while it's down: every pointer
+    /// movement wakes Wingbar otherwise, all the time in a full-screen app.
     private func updateRevealWatch() {
+        let isWanted = autoHiding && !paused && (menuBarVisible || !barEvents)
+        if !autoHiding { stopRevealTimer() }
+        guard isWanted != (topMonitor != nil) else { return }
         if let topMonitor { NSEvent.removeMonitor(topMonitor) }
         topMonitor = nil
-        guard autoHiding else { return stopRevealTimer() }
+        guard isWanted else { return }
         topMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
             MainActor.assumeIsolated { self?.pointerMovedWhileHiding() }
         }
@@ -810,6 +843,7 @@ final class LeftWingController {
     }
 
     private func rescan() {
+        if isBarAway { missedScan = true; return }
         if Date() < swipeUntil { return rescan(after: .milliseconds(400)) }
         let own = sections.ownWindowIDs
         scanGeneration += 1
@@ -851,7 +885,7 @@ final class LeftWingController {
             unconfirmedGone = Set(leaving.map(\.id))
             hiddenItems = firstScan ? confirmed : Self.merged(confirmed, kept, previous: hiddenItems)
             if !fresh.isEmpty || !leaving.isEmpty { rescan(after: .milliseconds(350)) }
-            WindowServerEvents.watchMenuBarWindows()
+            WindowServerEvents.watchMenuBarWindows(result.barWindows)
             reconcileLayout(with: result)
             await images.refresh(hiddenItems + [slotItem].compactMap { $0 }.filter { gap in !hiddenItems.contains { $0.id == gap.id } }, prefs: prefs)
             rebuild()
@@ -877,7 +911,8 @@ final class LeftWingController {
         imageTimer = nil
         // Only live pictures need a timer: everything (live mode) or the icons marked live.
         let interval = prefs.liveRefreshInterval
-        let anyLive = prefs.screenRecordingEnabled && prefs.iconPictures == .live || (prefs.iconPictures == .captureOnce && !prefs.liveItems.isEmpty)
+        // Without Screen Recording there are no new pictures to take.
+        let anyLive = prefs.screenRecordingEnabled && (prefs.iconPictures == .live || prefs.iconPictures == .captureOnce && !prefs.liveItems.isEmpty)
         guard interval > 0, anyLive else { return }
         imageTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -897,6 +932,8 @@ final class LeftWingController {
     func displayImage(for item: MenuBarItem) -> NSImage? {
         if let image = images.image(for: item) { return image }
         // No capture (no Screen Recording, or a parked item without a window): app icon.
+        // The same picture each time, so its button isn't drawn again for nothing.
+        if prefs.fallbackIconStyle != .monochrome, let cached = colorIcons[item.pid] { return cached }
         guard let appIcon = NSRunningApplication(processIdentifier: item.pid)?.icon else { return nil }
         let side: CGFloat = prefs.fallbackIconStyle == .monochrome ? 16 : 17
         if prefs.fallbackIconStyle == .monochrome {
@@ -909,6 +946,7 @@ final class LeftWingController {
         }
         let icon = appIcon.copy() as! NSImage
         icon.size = NSSize(width: side, height: side)
+        colorIcons[item.pid] = icon
         return icon
     }
 

@@ -576,7 +576,7 @@ struct ScreenshotsTab: View {
                 Section("Also on it") {
                     Toggle("Downloads", isOn: $store.prefs.shelfDownloads)
                     Toggle("Copied text", isOn: $store.prefs.shelfTexts)
-                    Text("The last 50 pieces of text, kept in memory only and forgotten when Wingbar quits. What password managers mark as secret is left out.")
+                    Text("Text you copied in the last 7 days, saved encrypted on this Mac only. What password managers mark as secret is left out. Turning this off deletes it.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Files dragged to the notch", isOn: $store.prefs.shelfParking)
                     Toggle("Large preview when the pointer rests on a picture", isOn: $store.prefs.shelfPreview)

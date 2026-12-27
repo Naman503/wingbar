@@ -13,6 +13,40 @@ enum Thumbnail {
         return queue
     }()
 
+    /// The pictures made lately, so the shelf opens with them already there. Emptied
+    /// a while after it closes, and never more than about 16 MB.
+    nonisolated(unsafe) private static let made: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 16_000_000
+        return cache
+    }()
+
+    /// With the time it was last saved: one marked up in Preview is a new picture.
+    private static func key(_ url: URL, _ size: NSSize) -> NSString {
+        var about = stat()
+        stat(url.path, &about)
+        return "\(Int(size.width))×\(Int(size.height)) \(about.st_mtimespec.tv_sec).\(about.st_mtimespec.tv_nsec) \(url.path)" as NSString
+    }
+
+    static func ready(_ url: URL, filling size: NSSize) -> CGImage? { made.object(forKey: key(url, size)) }
+    static func forgetAll() { made.removeAllObjects() }
+
+    /// Makes these before they're asked for.
+    static func prepare(_ urls: [URL], filling size: NSSize) {
+        for url in urls where ready(url, filling: size) == nil { _ = load(url, filling: size) { _ in } }
+    }
+
+    private static func kept(_ url: URL, filling size: NSSize) -> CGImage? {
+        if let image = ready(url, filling: size) { return image }
+        guard let image = make(url, filling: size) else { return nil }
+        keep(image, of: url, filling: size)
+        return image
+    }
+
+    static func keep(_ image: CGImage, of url: URL, filling size: NSSize) {
+        made.setObject(image, forKey: key(url, size), cost: image.bytesPerRow * image.height)
+    }
+
     /// Big enough to fill `size`, whichever way round the picture is.
     static func make(_ url: URL, filling size: NSSize) -> CGImage? {
         autoreleasepool {
@@ -66,7 +100,7 @@ enum Thumbnail {
         let operation = BlockOperation()
         operation.addExecutionBlock { [weak operation] in
             guard operation?.isCancelled == false else { return }
-            let image = make(url, filling: size)
+            let image = kept(url, filling: size)
             DispatchQueue.main.async { [weak operation] in
                 guard operation?.isCancelled != true else { return }
                 MainActor.assumeIsolated { done(image) }
