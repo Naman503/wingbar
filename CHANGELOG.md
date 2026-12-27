@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0: 2026-12-28
+
 ### Added
 - **A shelf under the notch** (off by default; Settings › Shelf). Each new screenshot is saved at once, copied, and shown under the notch for a few seconds. Rest the pointer on the notch to see the recent ones: drag one anywhere, click to copy, or mark it up or move it to the Trash. While it's on, the notch opens screenshots instead of the hidden icons. The shelf grows out of the notch and folds back into it, and keeps still when Reduce Motion is on.
   - Screen recordings sit beside the screenshots. Pick several to drag or copy them together, and rest the pointer on one to see it large.
