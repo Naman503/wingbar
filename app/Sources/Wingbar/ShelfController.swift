@@ -11,6 +11,12 @@ final class ShelfController: ShelfHost {
     let clipboard: ClipboardWatcher
     let parked: ParkedFiles
     let preview = ShelfPreview()
+    let mac: MacMonitor
+    private let light = NotchLight()
+    private var pressure = MemoryPicture.Pressure.fine
+    private var lightsOut: Task<Void, Never>?
+    /// No warning before this; pushed back by each one, and further by "Not now".
+    private var quietUntil = Date.distantPast
     private var downloads = ShelfContents.Downloads.loading
     private var following: Task<Void, Never>?
     private var tab = ShelfTab.shots
@@ -41,6 +47,7 @@ final class ShelfController: ShelfHost {
         watcher = ScreenshotWatcher(folder: folder)
         clipboard = ClipboardWatcher(board: folder == nil ? .general : NSPasteboard(name: .init("wingbar-check")))
         parked = ParkedFiles(key: folder == nil ? "parkedFiles" : nil)
+        mac = MacMonitor(defaults: folder == nil ? .standard : nil)
         downloadsFolder = folder?.appendingPathComponent("downloads", isDirectory: true)
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
         panel.appearance = NSAppearance(named: .darkAqua)
@@ -50,16 +57,26 @@ final class ShelfController: ShelfHost {
         watcher.onChange = { [weak self] in self?.listChanged() }
         clipboard.onChange = { [weak self] in self?.listChanged() }
         parked.onChange = { [weak self] in self?.listChanged() }
+        mac.onChange = { [weak self] in self?.listChanged() }
+        mac.onPressure = { [weak self] in self?.pressed($0) }
         watcher.onNew = { [weak self] in self?.arrived($0) }
     }
 
     func apply(_ new: WingPreferences) {
+        let wasWarning = isOn && prefs.shelfMac && prefs.shelfMacWarns
         let wasOn = isOn, savedAtOnce = isOn && prefs.screenshotSavesAtOnce
         prefs = new
         isOn = new.screenshotShelf
         let savesAtOnce = isOn && new.screenshotSavesAtOnce
         if savesAtOnce || savedAtOnce, savesAtOnce != savedAtOnce { SystemScreenshots.setSavesAtOnce(savesAtOnce) }
         if isOn, new.shelfTexts { clipboard.start() } else { clipboard.stop() }
+        // Warns only about what happens from now on, not about how things already are.
+        if isOn, new.shelfMac, new.shelfMacWarns, !wasWarning { quietUntil = Date().addingTimeInterval(60) }
+        mac.watchPressure(isOn && new.shelfMac && new.shelfMacWarns && !isCheck)
+        if !(isOn && new.shelfMac && new.shelfMacWarns) {
+            pressure = .fine
+            showLight()
+        }
         guard isOn != wasOn else { return placeNotchPanel() }
         if isOn {
             watcher.start()
@@ -80,6 +97,8 @@ final class ShelfController: ShelfHost {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.notchPanel.spaceChanged()
+                self.light.spaceChanged()
+                self.showLight()
                 self.placeNotchPanel()
             }
         }))
@@ -144,7 +163,7 @@ final class ShelfController: ShelfHost {
         if !tabs.contains(tab) { tab = .shots }
         follow()
         let size = ShelfView.size(in: place.screen.frame.width)
-        let view = ShelfView(contents, tab: tab, tabs: tabs, size: size, isPinned: isPinned, host: self,
+        let view = ShelfView(contents, tab: tab, tabs: tabs, size: size, isPinned: isPinned, host: self, monitor: mac,
                              onTab: { [weak self] in self?.chose($0) },
                              onPin: { [weak self] in self?.togglePin() },
                              onFolder: { [weak self] in self?.openFolder() },
@@ -154,7 +173,7 @@ final class ShelfController: ShelfHost {
     }
 
     private var shownTabs: [ShelfTab] {
-        [.shots] + (prefs.shelfDownloads ? [.downloads] : []) + (prefs.shelfTexts ? [.texts] : []) + (prefs.shelfParking ? [.parked] : [])
+        [.shots] + (prefs.shelfDownloads ? [.downloads] : []) + (prefs.shelfTexts ? [.texts] : []) + (prefs.shelfParking ? [.parked] : []) + (prefs.shelfMac ? [.mac] : [])
     }
 
     private var contents: ShelfContents {
@@ -171,6 +190,7 @@ final class ShelfController: ShelfHost {
     /// the user wants it, and nothing runs otherwise.
     private func follow() {
         following?.cancel()
+        if tab == .mac { mac.start() } else { mac.stop() }
         guard tab == .downloads else { return }
         let folder = downloadsFolder
         following = Task { [weak self] in
@@ -198,6 +218,50 @@ final class ShelfController: ShelfHost {
         guard prefs.screenshotPeek > 0, mode != .open, !isDragging, let place = place() else { return }
         show(PeekView(shot: shots[0], isCopied: isCopied, host: self), size: PeekView.size, at: place, mode: .peek)
         closeSoon(after: prefs.screenshotPeek)
+    }
+
+    // MARK: - Memory running out
+
+    private func pressed(_ new: MemoryPicture.Pressure) {
+        pressure = new
+        lightsOut?.cancel()
+        guard new == .fine else {
+            showLight()
+            return warn()
+        }
+        // It comes and goes by the second near the limit; the light doesn't.
+        lightsOut = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            if !Task.isCancelled { self?.showLight() }
+        }
+    }
+
+    private func showLight() {
+        guard pressure != .fine, !isCheck, let place = place(), let notch = place.notch else { return light.show(under: nil) }
+        light.show(under: NSRect(x: notch.lowerBound, y: place.top, width: notch.upperBound - notch.lowerBound, height: 1))
+    }
+
+    /// At most twice an hour, and never over something the user is doing here.
+    private func warn() {
+        guard Date() > quietUntil, mode == .closed, !isDragging else { return }
+        quietUntil = Date().addingTimeInterval(1800)
+        Task { [weak self] in
+            guard let use = await self?.mac.largestIdleApp(), let self, self.mode == .closed else { return }
+            self.showWarning(use)
+        }
+    }
+
+    func showWarning(_ use: AppUse) {
+        guard let place = place() else { return }
+        let view = MemoryWarning(use, onLater: { [weak self] in
+            self?.quietUntil = Date().addingTimeInterval(4 * 3600)
+            self?.close()
+        }, onQuit: { [weak self] in
+            self?.mac.quit(use)
+            self?.close()
+        })
+        show(view, size: MemoryWarning.size, at: place, mode: .peek)
+        closeSoon(after: 10)
     }
 
     private func listChanged() {
@@ -300,6 +364,7 @@ final class ShelfController: ShelfHost {
         pointerInPanel = false
         closedAt = Date()
         following?.cancel()
+        mac.stop()
         preview.hide()
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil

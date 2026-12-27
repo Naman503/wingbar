@@ -7,6 +7,7 @@
   - Screen recordings sit beside the screenshots. Pick several to drag or copy them together, and rest the pointer on one to see it large.
   - **Copy the text in a picture**, and **hide private details**: phone and card numbers, codes, email addresses and keys are found and covered for you, in a new picture. Both work on this Mac only.
   - **Downloads**: the latest files, ready to drag. **Text**: the last 50 pieces of copied text, in memory only, without what password managers mark as secret. **Parked**: drag files to the notch and take them out later.
+  - **Mac**: what fills the memory, app by app, with a line where it runs out; quit an app right there. Also storage, processor, battery, and servers left running, with a way to stop forgotten ones and clear build caches, always asking first. An amber light under the notch shows while memory is short.
 
 ## 0.4.4: 2026-12-22
 

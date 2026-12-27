@@ -81,6 +81,7 @@ Off by default; turn it on in **Settings › Shelf**. Rest the pointer on the no
 - **Downloads:** your latest files, ready to drag.
 - **Text:** the last 50 pieces of text you copied, in memory only. What password managers mark as secret is left out.
 - **Parked:** drag files to the notch, take them out later in another app or on another desktop. They stay in their folder.
+- **Mac:** which apps fill the memory, and a line where it runs out. Quit one right there, stop forgotten servers, and see what fills the disk. Stopping and clearing always ask first. Clearing touches caches, Docker's build leftovers and test iPhones whose iOS is gone.
 
 Reading text and finding private details happen on your Mac, in a separate process that ends when it's done. Pictures are only in memory while the shelf is open, and Downloads is only read while its tab shows.
 

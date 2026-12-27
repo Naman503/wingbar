@@ -580,6 +580,12 @@ struct ScreenshotsTab: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Files dragged to the notch", isOn: $store.prefs.shelfParking)
                     Toggle("Large preview when the pointer rests on a picture", isOn: $store.prefs.shelfPreview)
+                    Toggle("How the Mac is doing", isOn: $store.prefs.shelfMac)
+                    if store.prefs.shelfMac {
+                        Toggle("Say when memory runs out", isOn: $store.prefs.shelfMacWarns)
+                        Text("A small amber light under the notch, and at most twice an hour which app takes the most.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section("When you take a screenshot") {
                     Toggle("Save it at once", isOn: $store.prefs.screenshotSavesAtOnce)

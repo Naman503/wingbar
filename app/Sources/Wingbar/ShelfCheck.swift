@@ -37,6 +37,11 @@ enum ShelfCheck {
         prefs.screenshotSavesAtOnce = false
         prefs.screenshotPeek = 2
         shelf.apply(prefs)
+        if CommandLine.arguments.contains("--only-mac") {
+            await mac(of: shelf, in: folder, out: out, expect: expect)
+            settingsPicture(to: out.appendingPathComponent("settings.png"))
+            exit(isOK ? 0 : 1)
+        }
         await sleep(1.5)
         expect("nothing shows for the screenshots already there", shelf.state.mode == "closed")
         let resting = megabytes()
@@ -207,6 +212,142 @@ enum ShelfCheck {
             try? FileManager.default.removeItem(at: kept)
             try? FileManager.default.moveItem(at: saved, to: kept)
         }
+    }
+
+    /// The Mac tab. It reads this Mac, but stops and clears only what it made itself.
+    private static func mac(of shelf: ShelfController, in folder: URL, out: URL, expect: (String, Bool) -> Void) async {
+        func draw(_ name: String) { picture(shelf.state.content, to: out.appendingPathComponent("mac-\(name).png")) }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        helper.arguments = ["python3", "-m", "http.server", "8973", "--bind", "127.0.0.1"]
+        helper.currentDirectoryURL = folder
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try? helper.run()
+        await sleep(1.5)
+
+        let light = megabytes()
+        shelf.open(.mac)
+        for _ in 0..<60 where shelf.mac.processor == nil { await sleep(0.1) }
+        await sleep(0.6)
+        guard let view = shelfView(in: shelf.state.content)?.mac, let memory = shelf.mac.memory else { return expect("the Mac tab opens", false) }
+        expect("memory adds up", memory.wanted > 0 && memory.apps.reduce(0) { $0 + $1.bytes } < memory.wanted * 5 / 4)
+        print("     \(GB.memory(memory.wanted)) wanted of \(GB.memory(memory.installed)), pressure \(memory.pressure); " + memory.shown().map { "\($0.name) \(GB.memory($0.bytes))" }.joined(separator: ", "))
+        expect("processor and storage are read", shelf.mac.processor.map { (0...1).contains($0) } == true && (shelf.mac.disk?.free ?? 0) > 0)
+        draw("home")
+        if let first = memory.shown().first(where: { !MacMonitor.running($0).isEmpty }) {
+            view.pick(first.id)
+            await sleep(0.5)
+            draw("app")
+            view.pick(nil)
+        }
+        if let tool = memory.shown().first(where: { !$0.isApp }) {
+            view.pick(tool.id)
+            await sleep(0.3)
+            draw("tool")
+            let loose = tool.loose.processes.count
+            print("     \(tool.name): \(loose) of \(tool.processes.count) could be stopped")
+            for title in ["Stop…", "Stop the other…", "Stop the other \(loose)…"] { _ = pill(title, in: view)?.accessibilityPerformPress() }
+            await sleep(0.3)
+            expect("tools are never stopped without asking", loose == 0 || pill("Cancel", in: view) != nil)
+            draw("tool-ask")
+            view.pick(nil)
+        }
+
+        view.go(.servers)
+        await sleep(0.4)
+        draw("servers")
+        let own = shelf.mac.servers?.first { $0.port == 8973 }
+        expect("a new server is found", own != nil && own?.isKept == false)
+        print("     servers: " + (shelf.mac.servers ?? []).map { "\($0.name):\($0.port) \($0.since(now: Date()))" }.joined(separator: "; "))
+        if let own {
+            var other = own.process
+            other.started += 1
+            expect("a pid that went to another is left alone", !MacMonitor.end(other) && MacReader.process(own.process.pid) != nil)
+            let card = serverCard(8973, in: view)
+            _ = card?.buttons().first { $0.accessibilityLabel() == "Stop it…" }?.accessibilityPerformPress()
+            card?.buttons().first { $0.accessibilityLabel() == "Stop it…" }?.performClick(nil)
+            let yes = pill("Yes, stop \(own.name)", in: shelf.state.content)
+            _ = yes?.accessibilityPerformPress()
+            await sleep(0.3)
+            expect("one server is asked about too, and a double click isn't a yes", yes != nil && MacReader.process(own.process.pid) != nil && shelf.mac.stopping.isEmpty)
+            draw("stop")
+            await sleep(0.5)
+            await shelf.mac.read(withServers: true)
+            _ = pill("Yes, stop \(own.name)", in: shelf.state.content)?.accessibilityPerformPress()
+            let asked = Date()
+            while MacReader.process(own.process.pid) != nil || shelf.mac.servers?.contains(where: { $0.id == own.id }) == true, Date().timeIntervalSince(asked) < 6 { await sleep(0.1) }
+            print(String(format: "     stopped and off the list after %.1f s", Date().timeIntervalSince(asked)))
+            expect("it stops", MacReader.process(own.process.pid) == nil && !helper.isRunning)
+            expect("and leaves the list", shelf.mac.servers?.contains { $0.id == own.id } == false)
+        }
+        if helper.isRunning { helper.terminate() }
+
+        let home = folder.appendingPathComponent("home"), files = FileManager.default
+        let cache = home.appendingPathComponent(".npm/_cacache"), outside = folder.appendingPathComponent("outside"), linked = home.appendingPathComponent("Library/Caches/pip")
+        try? files.removeItem(at: home)
+        for place in [cache, outside, linked.deletingLastPathComponent()] { try? files.createDirectory(at: place, withIntermediateDirectories: true) }
+        try? Data(count: 3_000_000).write(to: cache.appendingPathComponent("a"))
+        try? Data(count: 10).write(to: outside.appendingPathComponent("mine"))
+        try? files.createSymbolicLink(at: linked, withDestinationURL: outside)
+        try? files.createSymbolicLink(at: cache.appendingPathComponent("link"), withDestinationURL: outside)
+        let real = StoragePlace.all(home: home.resolvingSymlinksInPath()).first { $0.id == "builds" }!
+        expect("a cache is measured", (3_000_000..<3_200_000).contains(real.measured() ?? 0))
+        expect("a cache is emptied, its folder stays", StoragePlace.empty(cache.resolvingSymlinksInPath()) && (try? files.contentsOfDirectory(atPath: cache.path)) == [])
+        expect("a folder that is a link isn't touched", !StoragePlace.empty(linked) && files.fileExists(atPath: outside.appendingPathComponent("mine").path))
+        try? files.removeItem(at: home)
+        try? files.removeItem(at: outside)
+
+        expect("a build under way is noticed, a dev server isn't one",
+               StoragePlace.isBuilding(program: "ruby", words: ["ruby", "/opt/homebrew/Library/Homebrew/brew.rb", "upgrade"]) && StoragePlace.isBuilding(program: "node", words: ["node", "/opt/homebrew/bin/npm", "ci"])
+                   && !StoragePlace.isBuilding(program: "node", words: ["node", "/opt/homebrew/bin/npm", "run", "dev"]))
+        view.go(.storage)
+        let started = Date()
+        while shelf.mac.isMeasuring, Date().timeIntervalSince(started) < 75 { await sleep(0.2) }
+        await sleep(0.6)
+        print(String(format: "     storage measured in %.0f s: ", Date().timeIntervalSince(started)) + shelf.mac.places.map { "\($0.name) \(GB.storage($0.bytes ?? 0))" }.joined(separator: ", "))
+        expect("storage is measured", !shelf.mac.isMeasuring)
+        draw("storage")
+        _ = pill("Clean up", in: view)?.accessibilityPerformPress()
+        await sleep(0.3)
+        expect("nothing is cleared without asking", pill("Cancel", in: view) != nil && shelf.mac.cleaning == nil)
+        draw("clean")
+
+        let gb: UInt64 = 1_073_741_824
+        view.go(.home)
+        shelf.mac.pretend(memory: MemoryPicture(installed: 16 * gb, wanted: 10 * gb, pressure: .fine, apps: Array(memory.apps.prefix(2))), processor: 0.12, disk: .init(free: 148_000_000_000, total: 494_000_000_000), servers: [])
+        await sleep(0.6)
+        draw("calm")
+        print(String(format: "     memory: %.1f MB before the tab, %.1f with it", light, megabytes()))
+        let cost = processorSeconds()
+        await shelf.mac.read(withServers: true)
+        print(String(format: "     one full reading takes %.0f ms of processor", (processorSeconds() - cost) * 1000))
+        shelf.close()
+        await sleep(0.6)
+        if let use = await shelf.mac.largestIdleApp() {
+            shelf.showWarning(use)
+            await sleep(0.7)
+            expect("the warning shows", shelf.state.mode == "peek")
+            draw("warning")
+            _ = pill("Not now", in: shelf.state.content)?.accessibilityPerformPress()
+            await sleep(0.5)
+            expect("and goes away", shelf.state.mode == "closed")
+        }
+        picture(NotchLight.view(NSSize(width: 64, height: 5)), to: out.appendingPathComponent("mac-light.png"))
+        let idle = processorSeconds()
+        await sleep(4)
+        print(String(format: "     processor while closed: %.1f ms in 4 s", (processorSeconds() - idle) * 1000))
+    }
+
+    private static func serverCard(_ port: UInt16, in view: NSView) -> ServerCard? {
+        if let card = view as? ServerCard { return card.server.port == port ? card : nil }
+        return view.subviews.lazy.compactMap { serverCard(port, in: $0) }.first
+    }
+
+    private static func pill(_ title: String, in view: NSView?) -> Pill? {
+        guard let view, !view.isHidden else { return nil }
+        if let pill = view as? Pill, pill.accessibilityLabel() == title { return pill }
+        return view.subviews.lazy.compactMap { pill(title, in: $0) }.first
     }
 
     /// A picture stored on its side, as phones do, is covered where it's shown.

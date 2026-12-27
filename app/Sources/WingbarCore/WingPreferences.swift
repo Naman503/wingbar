@@ -70,6 +70,9 @@ public struct WingPreferences: Codable, Equatable, Sendable {
     public var shelfDownloads = true
     public var shelfTexts = true
     public var shelfParking = true
+    /// How the Mac is doing, and whether to say when memory runs out.
+    public var shelfMac = true
+    public var shelfMacWarns = true
     /// Show a picture large while the pointer rests on it.
     public var shelfPreview = true
 
@@ -137,6 +140,8 @@ public struct WingPreferences: Codable, Equatable, Sendable {
         shelfDownloads = try c.decodeIfPresent(Bool.self, forKey: .shelfDownloads) ?? base.shelfDownloads
         shelfTexts = try c.decodeIfPresent(Bool.self, forKey: .shelfTexts) ?? base.shelfTexts
         shelfParking = try c.decodeIfPresent(Bool.self, forKey: .shelfParking) ?? base.shelfParking
+        shelfMac = try c.decodeIfPresent(Bool.self, forKey: .shelfMac) ?? base.shelfMac
+        shelfMacWarns = try c.decodeIfPresent(Bool.self, forKey: .shelfMacWarns) ?? base.shelfMacWarns
         shelfPreview = try c.decodeIfPresent(Bool.self, forKey: .shelfPreview) ?? base.shelfPreview
         rules = try c.decodeIfPresent([String: ItemRule].self, forKey: .rules) ?? base.rules
         groups = try c.decodeIfPresent([ItemGroup].self, forKey: .groups) ?? base.groups

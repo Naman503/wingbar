@@ -2,10 +2,10 @@ import AppKit
 import WingbarCore
 
 enum ShelfTab: String, CaseIterable {
-    case shots, downloads, texts, parked
+    case shots, downloads, texts, parked, mac
 
-    var title: String { ["Screenshots", "Downloads", "Text", "Parked"][Self.allCases.firstIndex(of: self)!] }
-    var symbol: String { ["photo.on.rectangle", "arrow.down.circle", "text.alignleft", "tray"][Self.allCases.firstIndex(of: self)!] }
+    var title: String { ["Screenshots", "Downloads", "Text", "Parked", "Mac"][Self.allCases.firstIndex(of: self)!] }
+    var symbol: String { ["photo.on.rectangle", "arrow.down.circle", "text.alignleft", "tray", "waveform.path.ecg"][Self.allCases.firstIndex(of: self)!] }
 }
 
 struct ShelfContents {
@@ -86,17 +86,22 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
     private var body = NSView()
     private var row: NSCollectionView?
     private var zone: ParkingZone?
+    private let monitor: MacMonitor
+    private(set) var mac: MacView?
+    /// What the Mac tab puts beside the pin.
+    private var macTools: [Pill] = []
     /// What to do with the picked ones, beside the pin.
     private var picks: [Pill] = []
     private var clear: ShelfButton!
 
-    init(_ contents: ShelfContents, tab: ShelfTab, tabs shown: [ShelfTab], size: NSSize, isPinned: Bool, host: ShelfHost,
+    init(_ contents: ShelfContents, tab: ShelfTab, tabs shown: [ShelfTab], size: NSSize, isPinned: Bool, host: ShelfHost, monitor: MacMonitor,
          onTab: @escaping (ShelfTab) -> Void, onPin: @escaping () -> Void, onFolder: @escaping () -> Void, onSettings: @escaping (ShelfTab) -> Void) {
         self.contents = contents
         self.tab = tab
         self.host = host
         self.onTab = onTab
         self.onSettings = onSettings
+        self.monitor = monitor
         pin = ShelfButton(symbol: "pin", label: "Keep open", size: 13, color: ShelfStyle.quiet, action: onPin)
         folder = ShelfButton(symbol: "folder", label: "Open the folder", size: 13, color: ShelfStyle.quiet, action: onFolder)
         super.init(frame: NSRect(origin: .zero, size: size))
@@ -166,7 +171,10 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
 
     private func rebuild() {
         placeTabs(animated: window != nil)
-        folder.isHidden = tab == .texts || tab == .parked
+        folder.isHidden = tab == .texts || tab == .parked || tab == .mac
+        pin.setFrameOrigin(NSPoint(x: bounds.width - Self.margin - (tab == .mac ? 24 : 52), y: 8))
+        showMacTools([])
+        mac = nil
         clear.isHidden = !(tab == .texts && !contents.texts.isEmpty || tab == .parked && !contents.parked.isEmpty)
         body.removeFromSuperview()
         row = nil
@@ -198,9 +206,25 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
                     ("folder", "Show in Finder", { [weak self] in self?.host?.reveal(file.url) }),
                 ])
             })
+        case .mac:
+            let view = MacView(frame: bodyFrame, monitor: monitor, host: host, onTools: { [weak self] in self?.showMacTools($0) }, onPage: {})
+            mac = view
+            body = view
         }
         addSubview(body)
         refreshPicks()
+    }
+
+    private func showMacTools(_ tools: [Pill]) {
+        macTools.forEach { $0.removeFromSuperview() }
+        macTools = tools
+        var right = pin.frame.minX - 4
+        for pill in tools.reversed() {
+            right -= pill.frame.width
+            pill.setFrameOrigin(NSPoint(x: right, y: 8))
+            right -= 4
+            addSubview(pill)
+        }
     }
 
     private var bodyFrame: NSRect { NSRect(x: 0, y: Self.bodyTop, width: bounds.width, height: Self.bodyHeight) }
@@ -299,6 +323,7 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
         case .downloads: if new.downloads != old.downloads { rebuild() }
         case .texts: if new.texts != old.texts || new.isTextRefused != old.isTextRefused { rebuild() }
         case .parked: if new.parked != old.parked { rebuild() }
+        case .mac: mac?.refresh()
         }
     }
 
@@ -361,6 +386,7 @@ final class ShelfView: NSView, NSCollectionViewDataSource, ShelfContent {
             view.wantsLayer = true
             view.layer?.add(Motion.ease("opacity", from: 0, to: 1, duration: 0.2, delay: 0.05 + Double(i) * 0.02), forKey: "appear")
         }
+        if let mac { return mac.animateIn() }
         let shown = row == nil ? (body as? NSScrollView)?.documentView?.subviews ?? [body] : tiles
         for (i, card) in shown.prefix(6).enumerated() {
             card.wantsLayer = true
