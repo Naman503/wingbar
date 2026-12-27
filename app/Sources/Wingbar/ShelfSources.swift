@@ -16,6 +16,9 @@ final class ClipboardWatcher {
     private let vault: TextVault?
     /// What was saved is back in the list; until then nothing is written over it.
     private var isRestored = false
+    private var restoring: Task<Void, Never>?
+    /// Taken off the list before the saved ones were back in it: those must not return.
+    private var forgotten: Set<String> = [], isAllForgotten = false
     private var saving: Task<Void, Never>?
     private var quitting: NSObjectProtocol?
 
@@ -53,7 +56,11 @@ final class ClipboardWatcher {
         timer?.invalidate()
         timer = nil
         saving?.cancel()
+        // What it's still reading is about to be deleted.
+        restoring?.cancel()
         isRestored = false
+        forgotten = []
+        isAllForgotten = false
         if let quitting { NotificationCenter.default.removeObserver(quitting) }
         quitting = nil
         texts.removeAll()
@@ -68,21 +75,23 @@ final class ClipboardWatcher {
                 vault.save(self.texts.items, andWait: true)
             }
         }
-        Task { [weak self] in
-            guard let saved = await vault.load(), let self, self.timer != nil else { return }
-            self.texts.restore(saved, now: Date())
+        restoring = Task { [weak self] in
+            let saved = await vault.load()
+            guard !Task.isCancelled, let saved, let self else { return }
+            self.texts.restore(self.isAllForgotten ? [] : saved.filter { !self.forgotten.contains($0.text) }, now: Date())
+            self.forgotten = []
             self.isRestored = true
-            if self.texts.items != saved { self.saveSoon() }
+            if self.texts.items != saved { vault.save(self.texts.items) }
             self.onChange()
         }
     }
 
     /// Several copies in a row are written once.
-    private func saveSoon(after delay: Double = 3) {
+    private func saveSoon() {
         guard let vault, isRestored else { return }
         saving?.cancel()
         saving = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, let self else { return }
             vault.save(self.texts.items)
         }
@@ -108,7 +117,16 @@ final class ClipboardWatcher {
     func forget(_ text: String?) {
         if let text { texts.remove(text) } else { texts.removeAll() }
         // What the user takes off the list is gone from the disk at once.
-        saveSoon(after: 0)
+        if isRestored {
+            saving?.cancel()
+            vault?.save(texts.items)
+        } else if let text {
+            forgotten.insert(text)
+        } else {
+            isAllForgotten = true
+            // Needs no key, so it works without the Keychain too.
+            vault?.clear()
+        }
         onChange()
     }
 }

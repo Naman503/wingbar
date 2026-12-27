@@ -216,6 +216,42 @@ enum ShelfCheck {
         expect("and can't be read from the file", !raw.isEmpty && raw.range(of: Data("price list".utf8)) == nil && raw.range(of: Data("Piece".utf8)) == nil)
         vault.save([], andWait: true)
         expect("and are deleted with the list", !FileManager.default.fileExists(atPath: sealed.path))
+        // Deleting before the saved texts are back in the list has to count too.
+        let isThere = { FileManager.default.fileExists(atPath: sealed.path) }
+        func watch() -> (ClipboardWatcher, TextVault) {
+            vault.save(saved, andWait: true)
+            let own = TextVault(file: sealed, key: key), watcher = ClipboardWatcher(board: board, vault: own)
+            watcher.start()
+            return (watcher, own)
+        }
+        // The vault does one thing after another: after the first of these the list is loaded, after the second it's written.
+        func settle(_ vault: TextVault) async { for _ in 0..<3 { _ = await vault.load() } }
+        var (watcher, own) = watch()
+        watcher.forget(saved[5].text)
+        await settle(own)
+        let onDisk = await own.load()
+        expect("a text taken off before the list is loaded stays off", watcher.texts.items.count == saved.count - 1 && onDisk?.count == saved.count - 1 && onDisk?.contains(saved[5]) == false)
+        watcher.stop()
+        await settle(own)
+        (watcher, own) = watch()
+        watcher.forget(nil)
+        await settle(own)
+        expect("a list cleared before it's loaded stays empty", watcher.texts.items.isEmpty && !isThere())
+        watcher.stop()
+        await settle(own)
+        var cameBack = 0
+        for i in 0..<20 {
+            (watcher, own) = watch()
+            // At different moments of the loading.
+            for _ in 0..<i { await Task.yield() }
+            watcher.stop()
+            watcher.start()
+            await settle(own)
+            if !watcher.texts.items.isEmpty || isThere() { cameBack += 1 }
+            watcher.stop()
+            await settle(own)
+        }
+        expect("turned off and on while loading, nothing comes back (\(cameBack) of 20)", cameBack == 0)
 
         let files = (try? DownloadsFolder.recent(in: folder.appendingPathComponent("downloads"), limit: 2)) ?? []
         board.clearContents()
