@@ -457,13 +457,16 @@ final class PeekView: NSView, ShelfContent {
 /// The picture under the pointer, large, below the shelf. It never takes a click.
 @MainActor
 final class ShelfPreview {
-    let panel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
+    /// A new one each time it appears, like the shelf's.
+    private(set) var panel = ShelfPreview.newPanel()
     private var pending: Task<Void, Never>?
     private(set) var shot: Screenshot?
 
-    init() {
+    private static func newPanel() -> BarPanel {
+        let panel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
         panel.ignoresMouseEvents = true
         panel.appearance = NSAppearance(named: .darkAqua)
+        return panel
     }
 
     /// `below`: the shelf's frame. Once one shows, the next follows quickly.
@@ -508,6 +511,10 @@ final class ShelfPreview {
         let holder = NSView(frame: view.bounds)
         holder.wantsLayer = true
         holder.addSubview(view)
+        if isFirst {
+            panel.orderOut(nil)
+            panel = Self.newPanel()
+        }
         panel.contentView = holder
         panel.setFrame(NSRect(x: (shelf.midX - size.width / 2).rounded(), y: shelf.minY - 10 - size.height, width: size.width, height: size.height), display: true)
         panel.alphaValue = 1

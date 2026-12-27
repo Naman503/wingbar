@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if SMAppService.mainApp.status == .enabled || CommandLine.arguments.contains("--launch-at-login") {
             try? SMAppService.mainApp.register()
         }
+        Diag.log("shelf.log", "started; opens at login: \(SMAppService.mainApp.status == .enabled)")
         sections = SectionController()
         leftWing = LeftWingController(sections: sections)
         sections.onChange = { [weak self] state in

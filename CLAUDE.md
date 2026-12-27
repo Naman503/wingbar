@@ -7,6 +7,9 @@
   puts on them) tries it out of sight, leaves the clipboard and settings alone, and writes pictures to
   `<folder>/check`. Real drags and the notch hover need a person.
   `--only-mac` tries just the Mac tab: it reads this Mac, but stops and clears only what it made itself.
+- **"The shelf doesn't show":** look in `~/Library/Logs/Wingbar/shelf.log` first: each new screenshot, and each time a
+  panel wasn't really on screen and was replaced. One kept for hours once stopped being drawn while the rest still
+  worked, so the shelf uses a new panel each time it appears (`isReallyShown` asks the window server).
 - **Left Wing show/hide timing:** `app/scripts/space-test/run.sh L L L R R R` drives Space switches and
   full-screen reveals and reports how late the Left Wing is vs the native bar, flickers and ghosts. It takes
   over the screen for ~30 s, so ask the user first. Logs: `~/Library/Logs/Wingbar/wing.log`.

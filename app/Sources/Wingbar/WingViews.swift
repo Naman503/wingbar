@@ -39,6 +39,14 @@ class BarPanel: NSPanel {
     /// Call when the active Space changes: allows fresh re-join attempts.
     func spaceChanged() { rejoinAttempts = 0 }
 
+    /// Whether the window server really has it on screen. After hours of use a
+    /// panel was seen getting its new size and content without being drawn
+    /// anywhere, each time it was ordered in again.
+    var isReallyShown: Bool {
+        guard windowNumber > 0, let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowNumber)) as? [[String: Any]] else { return false }
+        return list.first?[kCGWindowIsOnscreen as String] as? Bool == true
+    }
+
     /// Shows the panel on the Space the user is looking at. A panel brought
     /// forward while a full-screen Space is active gets attached to that Space
     /// (that's what .fullScreenAuxiliary allows), and it then stays "visible"

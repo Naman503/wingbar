@@ -19,8 +19,13 @@ final class ShelfController: ShelfHost {
     private var tab = ShelfTab.shots
     private var closedAt = Date.distantPast
     private let downloadsFolder: URL
-    private let notchPanel = BarPanel(level: .statusBar)
-    private let panel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
+    private var notchPanel = BarPanel(level: .statusBar)
+    /// A new one each time the shelf appears, so one that got stuck can't stay stuck.
+    private var panel = ShelfController.newPanel()
+    private var checking: Task<Void, Never>?
+    private var notchChecking: Task<Void, Never>?
+    /// How often a panel had to be replaced (for the self-check).
+    private(set) var repairs = 0
     private var prefs = WingPreferences()
     private var isOn = false
     private var mode = Mode.closed
@@ -47,16 +52,21 @@ final class ShelfController: ShelfHost {
         mac = MacMonitor(defaults: folder == nil ? .standard : nil)
         downloadsFolder = folder?.appendingPathComponent("downloads", isDirectory: true)
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
-        panel.appearance = NSAppearance(named: .darkAqua)
-        panel.hasShadow = false
-        // The buttons say what they do, though Wingbar is never the front app.
-        panel.allowsToolTipsWhenApplicationIsInactive = true
         watcher.onChange = { [weak self] in self?.listChanged() }
         clipboard.onChange = { [weak self] in self?.listChanged() }
         parked.onChange = { [weak self] in self?.listChanged() }
         mac.onChange = { [weak self] in self?.listChanged() }
         mac.onPressure = { [weak self] in self?.pressed($0) }
         watcher.onNew = { [weak self] in self?.arrived($0) }
+    }
+
+    private static func newPanel() -> BarPanel {
+        let panel = BarPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.hasShadow = false
+        // The buttons say what they do, though Wingbar is never the front app.
+        panel.allowsToolTipsWhenApplicationIsInactive = true
+        return panel
     }
 
     func apply(_ new: WingPreferences) {
@@ -75,6 +85,8 @@ final class ShelfController: ShelfHost {
             watcher.start()
             observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)
             observe(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification)
+            observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification)
+            observe(NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification)
             placeNotchPanel()
         } else {
             watcher.stop()
@@ -91,6 +103,7 @@ final class ShelfController: ShelfHost {
                 guard let self else { return }
                 self.notchPanel.spaceChanged()
                 self.placeNotchPanel()
+                self.watcher.checkFolder()
             }
         }))
     }
@@ -125,6 +138,48 @@ final class ShelfController: ShelfHost {
         }
         if let view = notchPanel.contentView as? HoverView, (view.onDrop != nil) != prefs.shelfParking { takeDrops(view) }
         notchPanel.showOnActiveSpace()
+        checkNotchPanel()
+    }
+
+    /// Without it, resting on the notch does nothing: make sure it's really there.
+    private func checkNotchPanel() {
+        notchChecking?.cancel()
+        notchChecking = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.7))
+            guard !Task.isCancelled, let self, self.isOn, self.place()?.notch != nil, !self.notchPanel.isReallyShown else { return }
+            self.repairs += 1
+            Diag.log("shelf.log", "the notch's panel wasn't on screen (AppKit: visible \(self.notchPanel.isVisible), on this Space \(self.notchPanel.isOnActiveSpace)); replaced")
+            let old = self.notchPanel
+            self.notchPanel = BarPanel(level: .statusBar)
+            old.orderOut(nil)
+            old.contentView = nil
+            self.pointerInNotch = false
+            self.placeNotchPanel()
+        }
+    }
+
+    /// Asks the window server whether the shelf is really on screen, a few times
+    /// while it settles, and moves it to a new panel if it isn't.
+    private func checkPanel() {
+        checking?.cancel()
+        checking = Task { [weak self] in
+            for wait in [0.1, 0.3, 0.8] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, let self, self.mode != .closed, self.panel.alphaValue > 0 else { return }
+                if self.panel.isReallyShown { continue }
+                self.repairs += 1
+                Diag.log("shelf.log", "the shelf wasn't on screen (AppKit: visible \(self.panel.isVisible), on this Space \(self.panel.isOnActiveSpace)); replaced")
+                let old = self.panel, content = old.contentView, frame = old.frame
+                old.contentView = nil
+                old.orderOut(nil)
+                self.panel = Self.newPanel()
+                self.panel.contentView = content
+                self.panel.setFrame(frame, display: true)
+                self.panel.orderFrontRegardless()
+                // The time it was out of sight doesn't count.
+                if self.mode == .peek { self.closeSoon(after: max(self.prefs.screenshotPeek, 1)) }
+            }
+        }
     }
 
     // MARK: - Opening and closing
@@ -206,6 +261,7 @@ final class ShelfController: ShelfHost {
 
     private func arrived(_ shots: [Screenshot]) {
         let isCopied = prefs.screenshotCopies && copy(shots[0])
+        if !isCheck { Diag.log("shelf.log", "\(shots.count) new, copied \(isCopied), \(Int(Date().timeIntervalSince(shots[0].taken) * 1000)) ms after it was taken; shelf \(mode)") }
         guard prefs.screenshotPeek > 0, mode != .open, !isDragging, let place = place() else { return }
         show(PeekView(shot: shots[0], isCopied: isCopied, host: self), size: PeekView.size, at: place, mode: .peek)
         closeSoon(after: prefs.screenshotPeek)
@@ -275,6 +331,8 @@ final class ShelfController: ShelfHost {
 
     /// For the self-check.
     var state: (mode: String, content: NSView?) { ("\(mode)", panel.contentView) }
+    var isReallyShown: Bool { panel.isReallyShown }
+    func losePanel() { panel.orderOut(nil) }
 
     private var body: NotchShape? { panel.contentView?.subviews.first as? NotchShape }
     private var shelfView: ShelfView? { body?.subviews.first as? ShelfView }
@@ -306,12 +364,17 @@ final class ShelfController: ShelfHost {
         let x = isCheck ? -20_000 : min(max(place.midX - whole.width / 2, screen.minX), screen.maxX - whole.width)
         // From the notch, or from the small preview when that's what is showing.
         let start = wasClosed ? Self.folded(place) : panel.frame.size
+        if wasClosed {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel = Self.newPanel()
+        }
         panel.contentView = hover
         panel.setFrame(NSRect(x: x, y: place.top - whole.height, width: whole.width, height: whole.height), display: true)
         panel.ignoresMouseEvents = false
         panel.alphaValue = 1
-        panel.spaceChanged()
         panel.showOnActiveSpace()
+        checkPanel()
         body.grow(from: start)
         (content as? ShelfContent)?.animateIn()
     }
