@@ -583,7 +583,7 @@ struct ScreenshotsTab: View {
                     Toggle("How the Mac is doing", isOn: $store.prefs.shelfMac)
                     if store.prefs.shelfMac {
                         Toggle("Say when memory runs out", isOn: $store.prefs.shelfMacWarns)
-                        Text("A small amber light under the notch, and at most twice an hour which app takes the most.")
+                        Text("At most twice an hour, says which app takes the most and offers to quit it.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

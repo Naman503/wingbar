@@ -333,7 +333,6 @@ enum ShelfCheck {
             await sleep(0.5)
             expect("and goes away", shelf.state.mode == "closed")
         }
-        picture(NotchLight.view(NSSize(width: 64, height: 5)), to: out.appendingPathComponent("mac-light.png"))
         let idle = processorSeconds()
         await sleep(4)
         print(String(format: "     processor while closed: %.1f ms in 4 s", (processorSeconds() - idle) * 1000))

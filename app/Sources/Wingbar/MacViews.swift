@@ -658,43 +658,6 @@ extension NSWorkspace {
     var hasBattery: Bool { MacReader.battery() != nil }
 }
 
-/// A short amber light right under the notch while memory is over its limit.
-@MainActor
-final class NotchLight {
-    private let panel = BarPanel(level: .statusBar)
-
-    init() { panel.ignoresMouseEvents = true }
-
-    /// `notch`: where it ends at the bottom, or nil to put the light out.
-    func show(under notch: NSRect?) {
-        guard let notch else { return panel.orderOut(nil) }
-        let size = NSSize(width: 64, height: 5)
-        let frame = NSRect(x: (notch.midX - size.width / 2).rounded(), y: notch.minY - size.height, width: size.width, height: size.height)
-        if panel.contentView?.layer?.sublayers?.isEmpty ?? true {
-            let view = Self.view(size)
-            panel.contentView = view
-        }
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
-        panel.showOnActiveSpace()
-    }
-
-    func spaceChanged() { panel.spaceChanged() }
-
-    static func view(_ size: NSSize) -> NSView {
-        let view = NSView(frame: NSRect(origin: .zero, size: size))
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.black.cgColor
-        view.layer?.cornerRadius = 2.5
-        view.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        let light = CALayer()
-        light.frame = CGRect(x: 4, y: 1.5, width: size.width - 8, height: 2)
-        light.cornerRadius = 1
-        light.backgroundColor = MacStyle.warning.cgColor
-        view.layer?.addSublayer(light)
-        return view
-    }
-}
-
 /// Memory ran out: which app takes the most, and a way to quit it.
 final class MemoryWarning: NSView, ShelfContent {
     static let size = NSSize(width: 372, height: 60)

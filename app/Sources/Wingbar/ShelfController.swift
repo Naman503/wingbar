@@ -12,9 +12,6 @@ final class ShelfController: ShelfHost {
     let parked: ParkedFiles
     let preview = ShelfPreview()
     let mac: MacMonitor
-    private let light = NotchLight()
-    private var pressure = MemoryPicture.Pressure.fine
-    private var lightsOut: Task<Void, Never>?
     /// No warning before this; pushed back by each one, and further by "Not now".
     private var quietUntil = Date.distantPast
     private var downloads = ShelfContents.Downloads.loading
@@ -73,10 +70,6 @@ final class ShelfController: ShelfHost {
         // Warns only about what happens from now on, not about how things already are.
         if isOn, new.shelfMac, new.shelfMacWarns, !wasWarning { quietUntil = Date().addingTimeInterval(60) }
         mac.watchPressure(isOn && new.shelfMac && new.shelfMacWarns && !isCheck)
-        if !(isOn && new.shelfMac && new.shelfMacWarns) {
-            pressure = .fine
-            showLight()
-        }
         guard isOn != wasOn else { return placeNotchPanel() }
         if isOn {
             watcher.start()
@@ -97,8 +90,6 @@ final class ShelfController: ShelfHost {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.notchPanel.spaceChanged()
-                self.light.spaceChanged()
-                self.showLight()
                 self.placeNotchPanel()
             }
         }))
@@ -223,22 +214,7 @@ final class ShelfController: ShelfHost {
     // MARK: - Memory running out
 
     private func pressed(_ new: MemoryPicture.Pressure) {
-        pressure = new
-        lightsOut?.cancel()
-        guard new == .fine else {
-            showLight()
-            return warn()
-        }
-        // It comes and goes by the second near the limit; the light doesn't.
-        lightsOut = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(20))
-            if !Task.isCancelled { self?.showLight() }
-        }
-    }
-
-    private func showLight() {
-        guard pressure != .fine, !isCheck, let place = place(), let notch = place.notch else { return light.show(under: nil) }
-        light.show(under: NSRect(x: notch.lowerBound, y: place.top, width: notch.upperBound - notch.lowerBound, height: 1))
+        if new != .fine { warn() }
     }
 
     /// At most twice an hour, and never over something the user is doing here.
